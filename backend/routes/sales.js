@@ -229,6 +229,10 @@ const normalizePayMode = (paymentMethod = "CASH") => {
     return "YEAHPAY PAYNOW";
   if (raw === "YEAHPAY CARD" || raw.includes("YEAHPAY CARD"))
     return "YEAHPAY CARD";
+  if (raw === "YEAHPAY WECHAT" || raw === "YEAHPAY WECHAT PAY" || raw.includes("YEAHPAY WECHAT"))
+    return "YEAHPAY WECHAT PAY";
+  if (raw === "YEAHPAY ALIPAY" || raw.includes("YEAHPAY ALIPAY"))
+    return "YEAHPAY ALIPAY";
 
   // Standard payment modes — exact matches
   if (

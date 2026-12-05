@@ -2038,6 +2038,7 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
                                 useCartStore.getState().cancelPendingSync();
                                 const targetOrderId = activeOrder?.orderId || "HOLD";
                                 const tableId = orderContext.tableId;
+                                let resolvedHoldOrderId = targetOrderId;
 
                                 // 🚀 OPTIMISTIC UI: Change color instantly
                                 if (tableId) {
@@ -2053,52 +2054,55 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
                                   );
                                 }
 
-                                // 🚀 Background Sync
+                                // Persist cart + Status=3 (HOLD) BEFORE navigating back so floor plan & reopen never flicker or lose items
                                 if (tableId) {
-                                  (async () => {
-                                    try {
-                                      await fetch(`${API_URL}/api/orders/save-cart`, {
+                                  try {
+                                    const saveRes = await fetch(`${API_URL}/api/orders/save-cart`, {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({
+                                        tableId: tableId,
+                                        orderId: targetOrderId,
+                                        items: cart,
+                                        isHold: true,
+                                      }),
+                                    });
+                                    const saveData = await saveRes.json().catch(() => ({}));
+                                    if (saveData?.orderId && saveData.orderId !== "HOLD") {
+                                      resolvedHoldOrderId = String(saveData.orderId);
+                                      useCartStore.getState().setTableOrderId(tableId, resolvedHoldOrderId);
+                                    }
+
+                                    const holdRes = await fetch(
+                                      `${API_URL}/api/orders/hold`,
+                                      {
                                         method: "POST",
                                         headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({
-                                          tableId: tableId,
-                                          orderId: targetOrderId,
-                                          items: cart,
-                                          skipTableStatusSync: true,
-                                        }),
-                                      });
+                                        body: JSON.stringify({ tableId: tableId }),
+                                      },
+                                    );
+                                    const holdData = await holdRes.json().catch(() => ({}));
 
-                                      const holdRes = await fetch(
-                                        `${API_URL}/api/orders/hold`,
-                                        {
-                                          method: "POST",
-                                          headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify({ tableId: tableId }),
-                                        },
+                                    if (holdData.success) {
+                                      const serverStartTime =
+                                        holdData.StartTime || holdData.startTime;
+                                      updateTableStatus(
+                                        tableId,
+                                        orderContext.section!,
+                                        orderContext.tableNo!,
+                                        resolvedHoldOrderId,
+                                        "HOLD",
+                                        serverStartTime,
+                                        undefined,
+                                        payableAmount,
                                       );
-                                      const holdData = await holdRes.json();
-
-                                      if (holdData.success) {
-                                        const serverStartTime =
-                                          holdData.StartTime || holdData.startTime;
-                                        updateTableStatus(
-                                          tableId,
-                                          orderContext.section!,
-                                          orderContext.tableNo!,
-                                          targetOrderId,
-                                          "HOLD",
-                                          serverStartTime,
-                                          undefined,
-                                          payableAmount,
-                                        );
-                                      }
-                                    } catch (err) {
-                                      console.error("Hold sync error:", err);
                                     }
-                                  })();
+                                  } catch (err) {
+                                    console.error("Hold sync error:", err);
+                                  }
                                 }
 
-                                holdOrder(targetOrderId, cart, orderContext);
+                                holdOrder(resolvedHoldOrderId, cart, orderContext);
                                 router.replace(
                                   `/(tabs)/category?section=${orderContext.section}`,
                                 );

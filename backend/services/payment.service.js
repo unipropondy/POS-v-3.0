@@ -108,6 +108,8 @@ async function processSplitPayments({
       const _pmNorm = payModeName.trim().toUpperCase();
       const _isYeahPayPayNow = _pmNorm === 'YEAHPAY PAYNOW';
       const _isYeahPayCard   = _pmNorm === 'YEAHPAY CARD';
+      const _isYeahPayWeChat = _pmNorm === 'YEAHPAY WECHAT' || _pmNorm === 'YEAHPAY WECHAT PAY';
+      const _isYeahPayAlipay = _pmNorm === 'YEAHPAY ALIPAY';
 
       // ✅ DETERMINE ACTION
       let action;
@@ -117,6 +119,12 @@ async function processSplitPayments({
       } else if (_isYeahPayCard) {
         action = 'TRADE.CARD.CONSUME';
         console.log(`🔄 [YEAHPAY] Action: Card Payment`);
+      } else if (_isYeahPayWeChat) {
+        action = config.wechatQrAction;
+        console.log(`🔄 [YEAHPAY] Action: WeChat Pay (${action})`);
+      } else if (_isYeahPayAlipay) {
+        action = config.alipayQrAction;
+        console.log(`🔄 [YEAHPAY] Action: Alipay (${action})`);
       } else {
         throw new Error(`YeahPay not supported for payment mode: ${payModeName}`);
       }
@@ -137,6 +145,20 @@ async function processSplitPayments({
             });
         } else if (_isYeahPayCard) {
             gatewayResponse = await yeahpay.processCardPayment({
+                amount: amount,
+                deviceSn: dbPaymode.DeviceSN,
+                salt: dbPaymode.DeviceSalt,
+                appId: config.appId
+            });
+        } else if (_isYeahPayWeChat) {
+            gatewayResponse = await yeahpay.processWeChatPayment({
+                amount: amount,
+                deviceSn: dbPaymode.DeviceSN,
+                salt: dbPaymode.DeviceSalt,
+                appId: config.appId
+            });
+        } else if (_isYeahPayAlipay) {
+            gatewayResponse = await yeahpay.processAlipayPayment({
                 amount: amount,
                 deviceSn: dbPaymode.DeviceSN,
                 salt: dbPaymode.DeviceSalt,
@@ -211,7 +233,12 @@ if (!gatewayResponse.success) {
         throw apiError;
       }
       if (_terminalAlreadyDone) {
-        console.log(`✅ [YEAHPAY] Terminal already processed for ${payModeName} — skipping duplicate API call, saving to DB only.`);
+        gatewayReferenceNo =
+          payment.referenceNo ||
+          payment.gatewayOrderId ||
+          payment.bizOrderId ||
+          null;
+        console.log(`✅ [YEAHPAY] Terminal already processed for ${payModeName} — skipping duplicate API call, saving to DB only (ref: ${gatewayReferenceNo || 'none'}).`);
       } else {
         console.log(`ℹ️ [YEAHPAY] NOT enabled for ${payModeName}`);
         console.log(`   YeahPayEnabled: ${dbPaymode.YeahPayEnabled}`);

@@ -1891,7 +1891,11 @@ export default function QuickServePOSScreen() {
       const isCard = normMethod.includes("CARD");
       const endpoint = isCard
         ? "/api/yeahpay/card-payment"
-        : "/api/yeahpay/paynow-payment";
+        : normMethod.includes("WECHAT")
+          ? "/api/yeahpay/wechat-payment"
+          : normMethod.includes("ALIPAY")
+            ? "/api/yeahpay/alipay-payment"
+            : "/api/yeahpay/paynow-payment";
       const activeTableId = selectedTable
         ? String(selectedTable.id || selectedTable.TableId || "")
         : "";

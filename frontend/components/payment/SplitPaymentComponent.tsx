@@ -127,10 +127,20 @@ const isYeahPayPayNow = (modeName: string): boolean =>
 const isYeahPayCard = (modeName: string): boolean =>
   normalizeMode(modeName) === "YEAHPAY CARD";
 
-/** true for EITHER YeahPay terminal mode — these are the ONLY modes
+/** true for "Yeahpay WeChat" / "Yeahpay WeChat Pay" */
+const isYeahPayWeChat = (modeName: string): boolean => {
+  const n = normalizeMode(modeName);
+  return n === "YEAHPAY WECHAT" || n === "YEAHPAY WECHAT PAY";
+};
+
+/** true for "Yeahpay Alipay" */
+const isYeahPayAlipay = (modeName: string): boolean =>
+  normalizeMode(modeName) === "YEAHPAY ALIPAY";
+
+/** true for any YeahPay terminal mode — these are the ONLY modes
  *  that should ask for Device SN or call the terminal */
 const isYeahPayTerminal = (modeName: string): boolean =>
-  isYeahPayPayNow(modeName) || isYeahPayCard(modeName);
+  isYeahPayPayNow(modeName) || isYeahPayCard(modeName) || isYeahPayWeChat(modeName) || isYeahPayAlipay(modeName);
 
 /** Modes that trigger a terminal call (YeahPay) */
 const needsTerminalCall = (modeName: string): boolean =>

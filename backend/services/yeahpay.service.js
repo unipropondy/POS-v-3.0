@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const { v4: uuidv4 } = require('uuid');
+const config = require('../config');
 
 class YeahPayService {
     constructor() {
@@ -80,7 +81,7 @@ Mgo5r6wk1g3/psKWDtPmVOw5
         
         const requestData = {
             paymentRequest: {
-                amount: amount.toString(),
+                amount: Number(amount).toFixed(2),
                 bizOrderId: `CARD${Date.now()}${Math.random().toString(36).substr(2, 8)}`
             }
         };
@@ -90,6 +91,58 @@ Mgo5r6wk1g3/psKWDtPmVOw5
             data: requestData,
             deviceSn, 
             salt, 
+            appId
+        });
+    }
+
+    async processWeChatPayment({ amount, deviceSn, salt, appId, bizOrderId }) {
+        const orderRef = bizOrderId || `WXZF${Date.now()}${Math.random().toString(36).substr(2, 8)}`;
+        const requestData = {
+            paymentRequest: {
+                amount: Number(amount).toFixed(2),
+                bizOrderId: orderRef
+            }
+        };
+        const result = await this.sendRequest({
+            action: config.wechatQrAction,
+            data: requestData,
+            deviceSn,
+            salt,
+            appId
+        });
+        return { ...result, bizOrderId: orderRef };
+    }
+
+    async processAlipayPayment({ amount, deviceSn, salt, appId, bizOrderId }) {
+        const orderRef = bizOrderId || `ZFBZF${Date.now()}${Math.random().toString(36).substr(2, 8)}`;
+        const requestData = {
+            paymentRequest: {
+                amount: Number(amount).toFixed(2),
+                bizOrderId: orderRef
+            }
+        };
+        const result = await this.sendRequest({
+            action: config.alipayQrAction,
+            data: requestData,
+            deviceSn,
+            salt,
+            appId
+        });
+        return { ...result, bizOrderId: orderRef };
+    }
+
+    async queryOrder({ bizOrderId, bizRefundId = '', deviceSn, salt, appId }) {
+        const requestData = {
+            orderQueryRequest: {
+                bizOrderId,
+                bizRefundId: bizRefundId || ''
+            }
+        };
+        return await this.sendRequest({
+            action: 'TRADE.QUERY.ORDER',
+            data: requestData,
+            deviceSn,
+            salt,
             appId
         });
     }
@@ -159,12 +212,49 @@ Mgo5r6wk1g3/psKWDtPmVOw5
             
             const parsed = JSON.parse(decryptedData);
             console.log('[YeahPay] Response:', parsed);
+
+            // Verify response signature if salt and securityTrailer.sign are present
+            const responseSign = response.data?.securityTrailer?.sign;
+            if (salt && responseSign) {
+                const sortedRespJson = JSON.stringify(this.sortObjectKeys(parsed));
+                const expectedSign = crypto.createHash('sha256').update(salt + sortedRespJson).digest('hex');
+                if (expectedSign !== responseSign) {
+                    console.error('[YeahPay] Response signature mismatch!');
+                    return { success: false, code: -1, msg: 'Response signature verification failed', data: parsed };
+                }
+            }
+
+            // Evaluate QR final payment status when tradeScanPaymentResponse is present
+            const qrResp = parsed.tradeScanPaymentResponse;
+            const referenceNo =
+                parsed.tradeCardResponse?.referenceNo ||
+                qrResp?.orderId ||
+                parsed.orderId ||
+                null;
+
+            if (qrResp && qrResp.status !== undefined && qrResp.status !== null) {
+                const qrStatus = Number(qrResp.status);
+                if (parsed.code === 0 && qrStatus === 2) {
+                    return { success: true, code: parsed.code, msg: parsed.msg, data: parsed, referenceNo };
+                }
+                if (parsed.code === 0 && qrStatus === 1) {
+                    return { success: false, pending: true, code: parsed.code, msg: parsed.msg || 'Payment pending', data: parsed, referenceNo };
+                }
+                return {
+                    success: false,
+                    code: parsed.code,
+                    msg: parsed.msg || (qrStatus === 3 ? 'Transaction closed' : 'Payment failed'),
+                    data: parsed,
+                    referenceNo
+                };
+            }
             
             return { 
                 success: parsed.code === 0, 
                 code: parsed.code, 
                 msg: parsed.msg, 
-                data: parsed 
+                data: parsed,
+                referenceNo
             };
         } catch (error) {
             console.error('YeahPay request error:', error.message);

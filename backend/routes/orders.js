@@ -1393,6 +1393,7 @@ router.post("/save-cart", async (req, res) => {
       lastUpdate,
       version,
       skipTableStatusSync,
+      isHold,
       entryStatus,
       isTakeaway,
       orderType,
@@ -1558,6 +1559,7 @@ router.post("/save-cart", async (req, res) => {
         .input("tid", sql.VarChar(50), cleanId)
         .input("oid", sql.NVarChar(50), currentOrderId)
         .input("skipSync", sql.Bit, !!skipTableStatusSync)
+        .input("isHold", sql.Bit, isHold === true || isHold === "true" || currentOrderId === "HOLD")
         .input("entryStatus", sql.VarChar(10), resolvedEntryStatus || null)
         .query(`
           DECLARE @orderTotal DECIMAL(18,2) = 0;
@@ -1567,6 +1569,7 @@ router.post("/save-cart", async (req, res) => {
 
           UPDATE TableMaster 
           SET Status = CASE 
+                         WHEN @isHold = 1 THEN 3
                          WHEN @skipSync = 1 AND Status IN (2, 3) THEN Status 
                          WHEN @oid IS NOT NULL THEN 1 
                          WHEN CAST(DiningSection AS VARCHAR(10)) = '4' AND entry_status = 'q' AND DATEDIFF(MINUTE, ISNULL(StartTime, ModifiedOn), GETDATE()) < 15 THEN Status
@@ -1631,11 +1634,12 @@ router.post("/save-cart", async (req, res) => {
 
         // 📡 Broadcast table occupancy immediately to POS Table Screen
         const cleanTid = String(cleanId).replace(/^\{|\}$/g, "").trim().toLowerCase();
+        const isHoldOrder = isHold === true || isHold === "true";
         io.emit("table_status_updated", {
           tableId: cleanTid,
           orderId: currentOrderId || "EMPTY",
           currentOrderId: currentOrderId || null,
-          status: currentOrderId ? 1 : 0, // OCCUPIED or EMPTY
+          status: isHoldOrder ? 3 : (currentOrderId ? 1 : 0), // HOLD, OCCUPIED or EMPTY
           totalAmount: currentOrderId ? undefined : 0,
           entryStatus: currentOrderId ? (resolvedEntryStatus || null) : null,
           paymentStatus: 0
@@ -4627,6 +4631,7 @@ router.post("/complete-online-payment", async (req, res) => {
       let responsePayload = null;
       let duplicatePayload = null;
       let isDineIn = false;
+      let isTakeawayOrder = false;
       let matchedTable = null;
       let matchedTableId = null;
       let matchedTableNo = null;
@@ -4736,13 +4741,15 @@ router.post("/complete-online-payment", async (req, res) => {
           // 6. Order & Table post-settlement DB updates inside the same transaction
           const tableLookup = await atomicTx.request()
             .input("tid", sql.VarChar(50), cleanId || "")
+            .input("tno", sql.VarChar(50), String(tableNo || "").trim())
             .input("orderNo", sql.NVarChar(50), orderNo)
             .query(`
               SELECT TOP 1 TableId, TableNumber, DiningSection
               FROM TableMaster
-              WHERE (TableNumber = @tid OR (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND TableId = TRY_CAST(@tid AS UNIQUEIDENTIFIER)))
+              WHERE (RTRIM(LTRIM(TableNumber)) = @tid OR (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND TableId = TRY_CAST(@tid AS UNIQUEIDENTIFIER)))
+                 OR (@tno <> '' AND RTRIM(LTRIM(TableNumber)) = @tno)
                  OR CurrentOrderId = @orderNo
-                 OR TableNumber = (SELECT TOP 1 Tableno FROM RestaurantOrderCur WHERE OrderNumber = @orderNo)
+                 OR RTRIM(LTRIM(TableNumber)) = (SELECT TOP 1 RTRIM(LTRIM(Tableno)) FROM RestaurantOrderCur WHERE OrderNumber = @orderNo)
             `);
 
           matchedTable = tableLookup.recordset[0];
@@ -4750,7 +4757,7 @@ router.post("/complete-online-payment", async (req, res) => {
           matchedTableNo = matchedTable?.TableNumber;
           matchedSection = matchedTable?.DiningSection;
 
-          const isTakeawayOrder =
+          isTakeawayOrder =
             req.body.isTakeaway === true ||
             req.body.isTakeaway === "true" ||
             req.body.orderType === "TAKEAWAY" ||
@@ -4994,6 +5001,22 @@ router.post("/complete-online-payment", async (req, res) => {
             timestamp: Date.now()
           });
         }
+      } else if (!releasedTable && isTakeawayOrder && matchedTableId && ioInst) {
+        const cleanTid = String(matchedTableId).replace(/^\{|\}$/g, "").trim().toLowerCase();
+        ioInst.emit("table_status_updated", {
+          tableId: cleanTid,
+          rawTableId: matchedTableId,
+          tableNo: matchedTableNo,
+          section: "TAKEAWAY",
+          status: 1,
+          paymentStatus: 1,
+          totalAmount: verifiedPaidAmt || 0,
+          currentOrderId: orderNo,
+          orderId: orderNo,
+          entryStatus: resolvedEntryStatus || "K",
+          startTime: new Date().toISOString(),
+        });
+        ioInst.emit("tables_updated");
       }
 
       if (ioInst && (cleanId || updatedTable || releasedTable)) {

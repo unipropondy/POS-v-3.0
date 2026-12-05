@@ -1345,7 +1345,9 @@ export default function PaymentScreen() {
     const _methodNorm      = pmNormalize(method);
     const isYeahPayPayNow  = _methodNorm === "YEAHPAY PAYNOW";
     const isYeahPayCardMode = _methodNorm === "YEAHPAY CARD";
-    const isYeahPay        = isYeahPayPayNow || isYeahPayCardMode;
+    const isYeahPayWeChat  = _methodNorm === "YEAHPAY WECHAT" || _methodNorm === "YEAHPAY WECHAT PAY";
+    const isYeahPayAlipay  = _methodNorm === "YEAHPAY ALIPAY";
+    const isYeahPay        = isYeahPayPayNow || isYeahPayCardMode || isYeahPayWeChat || isYeahPayAlipay;
 
     // ✅ YEAHPAY - Direct terminal call (ONLY for "Yeahpay Paynow" / "Yeahpay Card")
     if (isYeahPay && total > 0 && cacheKey) {
@@ -1368,7 +1370,13 @@ export default function PaymentScreen() {
         return;
       }
 
-      const endpoint = isYeahPayCardMode ? '/api/yeahpay/card-payment' : '/api/yeahpay/paynow-payment';
+      const endpoint = isYeahPayCardMode
+        ? '/api/yeahpay/card-payment'
+        : isYeahPayWeChat
+          ? '/api/yeahpay/wechat-payment'
+          : isYeahPayAlipay
+            ? '/api/yeahpay/alipay-payment'
+            : '/api/yeahpay/paynow-payment';
       
       const fetchPromise = (async () => {
         try {
@@ -1748,12 +1756,17 @@ export default function PaymentScreen() {
           }
           // YeahPay: terminal was already called directly, mark as pre-processed
           const _mNorm = method.trim().toUpperCase();
-          const _isYeahPayFinal = _mNorm === "YEAHPAY PAYNOW" || _mNorm === "YEAHPAY CARD";
+          const _isYeahPayFinal =
+            _mNorm === "YEAHPAY PAYNOW" ||
+            _mNorm === "YEAHPAY CARD" ||
+            _mNorm === "YEAHPAY WECHAT" ||
+            _mNorm === "YEAHPAY WECHAT PAY" ||
+            _mNorm === "YEAHPAY ALIPAY";
           finalPayments.push({
             payModeId,
             payMode: method,
             amount: total,
-            referenceNo: "",
+            referenceNo: (ongoingPayments[cacheKey] as any)?.referenceNo || "",
             isTerminalAlreadyProcessed: _isYeahPayFinal,
           });
           finalTotalAmount = total + totalFocAmount;
@@ -2932,7 +2945,9 @@ export default function PaymentScreen() {
                     ) : (
                       <View style={styles.methodsGrid}>
                         {paymentMethods.map((m) => {
-                          const isYeahPay = m.yeahPayEnabled === true;
+                          const isYeahPay =
+                            m.yeahPayEnabled === true ||
+                            m.payMode.trim().toUpperCase().startsWith("YEAHPAY");
                           const isSelected = method === m.payMode;
 
                           return (
@@ -3293,51 +3308,53 @@ export default function PaymentScreen() {
                             </View>
                         </View>
 
-                        {/* Right Column: Numeric Keypad */}
-                        <View style={styles.keypadCol}>
-                          <View style={styles.keypadHeader}>
-                            <Text style={styles.keypadTitle}>NUMERIC KEYPAD</Text>
-                          </View>
-                          <View style={styles.keypadGrid}>
-                            {[
-                              ["7", "8", "9"],
-                              ["4", "5", "6"],
-                              ["1", "2", "3"],
-                            ].map((row, rIdx) => (
-                              <View key={rIdx} style={styles.keypadRow}>
-                                {row.map((num) => (
-                                  <TouchableOpacity
-                                    key={num}
-                                    style={styles.keypadBtn}
-                                    onPress={() => handleKeypadPress(num)}
-                                  >
-                                    <Text style={styles.keypadBtnText}>{num}</Text>
-                                  </TouchableOpacity>
-                                ))}
+                        {/* Right Column: Numeric Keypad (hidden on tablet/phone portrait) */}
+                        {isLandscape && (
+                          <View style={styles.keypadCol}>
+                            <View style={styles.keypadHeader}>
+                              <Text style={styles.keypadTitle}>NUMERIC KEYPAD</Text>
+                            </View>
+                            <View style={styles.keypadGrid}>
+                              {[
+                                ["7", "8", "9"],
+                                ["4", "5", "6"],
+                                ["1", "2", "3"],
+                              ].map((row, rIdx) => (
+                                <View key={rIdx} style={styles.keypadRow}>
+                                  {row.map((num) => (
+                                    <TouchableOpacity
+                                      key={num}
+                                      style={styles.keypadBtn}
+                                      onPress={() => handleKeypadPress(num)}
+                                    >
+                                      <Text style={styles.keypadBtnText}>{num}</Text>
+                                    </TouchableOpacity>
+                                  ))}
+                                </View>
+                              ))}
+                              <View style={styles.keypadRow}>
+                                <TouchableOpacity
+                                  style={styles.keypadBtn}
+                                  onPress={() => handleKeypadPress(".")}
+                                >
+                                  <Text style={styles.keypadBtnText}>.</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={styles.keypadBtn}
+                                  onPress={() => handleKeypadPress("0")}
+                                >
+                                  <Text style={styles.keypadBtnText}>0</Text>
+                                </TouchableOpacity>
+                                <TouchableOpacity
+                                  style={[styles.keypadBtn, styles.keypadBackspaceBtn]}
+                                  onPress={() => handleKeypadPress("backspace")}
+                                >
+                                  <Ionicons name="backspace-outline" size={20} color="#D97706" />
+                                </TouchableOpacity>
                               </View>
-                            ))}
-                            <View style={styles.keypadRow}>
-                              <TouchableOpacity
-                                style={styles.keypadBtn}
-                                onPress={() => handleKeypadPress(".")}
-                              >
-                                <Text style={styles.keypadBtnText}>.</Text>
-                              </TouchableOpacity>
-                              <TouchableOpacity
-                                style={styles.keypadBtn}
-                                onPress={() => handleKeypadPress("0")}
-                              >
-                                <Text style={styles.keypadBtnText}>0</Text>
-                              </TouchableOpacity>
-                              <TouchableOpacity
-                                style={[styles.keypadBtn, styles.keypadBackspaceBtn]}
-                                onPress={() => handleKeypadPress("backspace")}
-                              >
-                                <Ionicons name="backspace-outline" size={20} color="#D97706" />
-                              </TouchableOpacity>
                             </View>
                           </View>
-                        </View>
+                        )}
                         </View>
                       </View>
                     )}
