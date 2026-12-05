@@ -344,7 +344,7 @@ test("9. Batch B: Frontend stagingConfig fails closed and blocks production Rail
     process.env.EXPO_PUBLIC_ALLOWED_API_HOSTS = "localhost,127.0.0.1";
     assert.throws(() => sc.resolveStagingApiUrl(undefined, "EXPO_PUBLIC_API_URL"), /EXPO_PUBLIC_API_URL/);
     assert.throws(() => sc.resolveStagingApiUrl("ftp://localhost:3000", "EXPO_PUBLIC_API_URL"), /http or https/);
-    assert.throws(() => sc.resolveStagingApiUrl("https://pos-v-20-production.up.railway.app", "EXPO_PUBLIC_API_URL"), /not in EXPO_PUBLIC_ALLOWED_API_HOSTS/);
+    assert.throws(() => sc.resolveStagingApiUrl("https://pos-v-30-production.up.railway.app", "EXPO_PUBLIC_API_URL"), /not in EXPO_PUBLIC_ALLOWED_API_HOSTS/);
 
     process.env.EXPO_PUBLIC_YEAHPAY_HOSTED_URL = "https://yeahpay-demo-production.up.railway.app";
     assert.throws(() => sc.getStagingHostedPaymentUrl(), /not in EXPO_PUBLIC_ALLOWED_API_HOSTS/);

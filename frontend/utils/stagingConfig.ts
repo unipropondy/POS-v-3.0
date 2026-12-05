@@ -1,5 +1,5 @@
 const FORBIDDEN_PROD_HOSTS = [
-  "pos-v-20-production.up.railway.app",
+  "pos-v-30-production.up.railway.app",
   "online-qr-production.up.railway.app",
   "kiosk-app-production-a0fa7bd1.up.railway.app",
   "yeahpay-demo-production.up.railway.app",

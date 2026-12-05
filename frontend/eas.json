@@ -14,7 +14,7 @@
         "buildType": "apk"
       },
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://pos-v-20-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://pos-v-30-production.up.railway.app"
       }
     },
     "staging": {
@@ -33,7 +33,7 @@
     "production": {
       "autoIncrement": true,
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://pos-v-20-production.up.railway.app"
+        "EXPO_PUBLIC_API_URL": "https://pos-v-30-production.up.railway.app"
 
       },
       "android": {

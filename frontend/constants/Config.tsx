@@ -20,7 +20,7 @@ const localIP = getLocalBackendIP();
 
 export const API_URL = (
   process.env.EXPO_PUBLIC_API_URL ||
-  (__DEV__ ? `http://${localIP}:3000` : "https://pos-v-20-production.up.railway.app")
+  (__DEV__ ? `http://${localIP}:3000` : "https://pos-v-30-production.up.railway.app")
 ).replace(/\/+$/, "");
 
 if (__DEV__) {
