@@ -1,0 +1,20 @@
+{
+  "appEnv": "staging",
+  "printerMode": "sink",
+  "storeId": "STAGING_SINK_STORE",
+  "bridgeToken": "replace-with-staging-bridge-token",
+  "pollIntervalMs": 1000,
+  "port": 3050,
+  "backends": [
+    {
+      "name": "Staging POS",
+      "url": "http://localhost:3000",
+      "enabled": false
+    }
+  ],
+  "customerDisplay": {
+    "enabled": true,
+    "fullscreen": false,
+    "autoRecovery": false
+  }
+}
