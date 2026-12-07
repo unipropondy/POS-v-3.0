@@ -14,7 +14,8 @@
   "name": "POS-1",
   "version": "5.0.0",
   "scripts": {
-    "build": "node scripts/build-all.js"
+    "build": "node scripts/build-all.js",
+    "deploy:cf": "npx wrangler deploy"
   },
   "devDependencies": {
     "@types/react": "~19.2.10",

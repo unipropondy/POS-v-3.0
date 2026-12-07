@@ -86,3 +86,8 @@ print-bridge/dist/
 print-bridge/dist-installer/
 print-bridge/logs/
 packages/customer-display/node_modules/
+
+# =========================
+# Cloudflare Wrangler
+# =========================
+.wrangler/
