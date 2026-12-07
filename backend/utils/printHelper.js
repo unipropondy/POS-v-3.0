@@ -691,11 +691,16 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
         continue;
       }
 
+      const isKioskOrder =
+        opts.isKiosk === true ||
+        String(orderHeader?.entry_status || "").trim().toUpperCase() === "K";
+      const orderByLabel = isKioskOrder ? "Kiosk" : "QR Order";
+
       const kotData = {
         orderId,
         orderNo: orderId,
         tableNo,
-        waiterName: "QR Order",
+        waiterName: orderByLabel,
         items: group.items,
         kitchenName: group.kitchenName,
       };
@@ -768,11 +773,14 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
 
         if (kdsRes.recordset.length > 0) {
           const { PrinterIP, PrinterName } = kdsRes.recordset[0];
+          const isKioskOrder =
+            opts.isKiosk === true ||
+            String(orderHeader?.entry_status || "").trim().toUpperCase() === "K";
           const kdsData = {
             orderId,
             orderNo: orderId,
             tableNo,
-            waiterName: "QR Order",
+            waiterName: isKioskOrder ? "Kiosk" : "QR Order",
             items: sentItems,
             kitchenName: "KDS",
           };

@@ -231,7 +231,7 @@ function generateKOTHTML(data: any, type: string) {
   const items = data.items || [];
   const tableNo = data.tableNo || "N/A";
   const orderNo = data.orderNo || data.orderId || "N/A";
-  const waiter = data.waiterName || "Staff";
+  const waiter = data.waiterName || "Kiosk";
   const kotDateStr = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Asia/Singapore",
     day: "2-digit",
@@ -398,7 +398,7 @@ function formatKOTThermalText(data: any, type: string = "NEW") {
           : (data.kitchenName || data.kitchenTypeName || data.KitchenTypeName || "NEW ORDER");
   const items = data.items || [];
   const tableNo = data.tableNo || "N/A";
-  const waiter = data.waiterName || "Staff";
+  const waiter = data.waiterName || "Kiosk";
   const orderNo = data.orderNo || data.orderId || "";
   const kitchenName = data.kitchenName || "";
 
