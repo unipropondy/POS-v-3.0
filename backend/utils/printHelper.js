@@ -621,6 +621,7 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
   // If items weren't passed or empty, query active items from RestaurantOrderDetailCur
   if (!sentItems || sentItems.length === 0) {
     try {
+      const statusFilter = (isPaid || isCheckoutBill) ? "d.StatusCode <> 0" : "d.StatusCode IN (1, 2)";
       const itemsRes = await pool.request()
         .input("ordNo", sql.NVarChar(50), String(orderId).trim())
         .query(`
@@ -638,7 +639,7 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
           LEFT JOIN CategoryMaster cat ON dgm.CategoryId = cat.CategoryId
           LEFT JOIN CategoryKitchenType ckt ON dgm.CategoryId = ckt.CategoryId
           WHERE (h.OrderNumber = @ordNo OR d.OrderNumber = @ordNo OR (TRY_CAST(@ordNo AS UNIQUEIDENTIFIER) IS NOT NULL AND h.OrderId = TRY_CAST(@ordNo AS UNIQUEIDENTIFIER)))
-            AND d.StatusCode IN (1, 2)
+            AND ${statusFilter}
         `);
 
       sentItems = (itemsRes.recordset || []).map((row) => {

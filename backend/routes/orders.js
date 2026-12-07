@@ -4123,6 +4123,10 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
              || allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase().includes('YEAHPAY CARD'))
              || allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase().includes('CARD'))
              || { Position: 10, PayMode: 'CARD', Description: 'CARD' };
+    } else if (rawMode.includes('YEAHPAY') && rawMode.includes('PAYNOW')) {
+      paymode = allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase() === rawMode || (p.Description || '').trim().toUpperCase() === rawMode)
+             || allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase().includes('YEAHPAY') && (p.PayMode || '').trim().toUpperCase().includes('PAYNOW'))
+             || { Position: 7, PayMode: payModeName, Description: payModeName };
     } else if (rawMode === 'PAYNOW' || rawMode.includes('PAYNOW')) {
       paymode = allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase() === 'PAYNOW' || (p.Description || '').trim().toUpperCase() === 'PAYNOW')
              || allPaymodes.find(p => (p.PayMode || '').trim().toUpperCase().includes('YEAHPAY PAYNOW'))
@@ -4149,9 +4153,11 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
     const roundedBy = Number(order.RoundedBy || 0);
     const subTotal = Number(order.TotalAmountLessFreight || order.TotalLineItemAmount || (totalAmount - takeawayCharge - serviceCharge - totalTax)) || totalAmount;
     const receiptCount = items.reduce((sum, it) => sum + (Number(it.Quantity) || 1), 0);
+    const entryStatusUpper = String(order.entry_status || '').trim().toUpperCase();
+    const isQROrder = entryStatusUpper === 'Q';
     let cashierId = order.CreatedBy;
     const isNilCashier = !cashierId || String(cashierId).trim() === '' || String(cashierId).trim() === DEFAULT_GUID;
-    if (isNilCashier || String(order.entry_status || '').trim().toUpperCase() === 'K') {
+    if (!isQROrder && (isNilCashier || entryStatusUpper === 'K')) {
       const kioskUserRes = await transaction.request().query(`
         SELECT TOP 1 um.UserId
         FROM UserMaster um
@@ -4179,14 +4185,20 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
     } catch (_) {}
 
     let cleanTableNo = String(order.Tableno || 'TAKEAWAY').trim();
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanTableNo.replace(/[{}]/g, ""))) {
+    let resolvedSection = (order.IsTakeAway || cleanTableNo.startsWith('TW')) ? 'TAKEAWAY' : 'SECTION_1';
+    try {
       const tmLookup = await transaction.request()
-        .input("tid", sql.UniqueIdentifier, cleanTableNo.replace(/[{}]/g, ""))
-        .query("SELECT TOP 1 TableNumber FROM TableMaster WHERE TableId = @tid");
-      if (tmLookup.recordset.length > 0 && tmLookup.recordset[0].TableNumber) {
-        cleanTableNo = String(tmLookup.recordset[0].TableNumber).trim();
+        .input("tid", sql.VarChar(50), cleanTableNo.replace(/[{}]/g, ""))
+        .query("SELECT TOP 1 TableNumber, DiningSection FROM TableMaster WHERE TableNumber = @tid OR (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND TableId = TRY_CAST(@tid AS UNIQUEIDENTIFIER))");
+      if (tmLookup.recordset.length > 0) {
+        const tmRow = tmLookup.recordset[0];
+        if (tmRow.TableNumber) cleanTableNo = String(tmRow.TableNumber).trim();
+        const secMap = { "1": "SECTION_1", "2": "SECTION_2", "3": "SECTION_3", "4": "TAKEAWAY" };
+        if (tmRow.DiningSection !== undefined && tmRow.DiningSection !== null) {
+          resolvedSection = secMap[String(tmRow.DiningSection)] || resolvedSection;
+        }
       }
-    }
+    } catch (_) {}
 
     // 5. Insert SettlementHeader
     await transaction.request()
@@ -4197,7 +4209,7 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
       .input('billNo', sql.NVarChar(50), actualOrderNo)
       .input('orderType', sql.NVarChar(50), order.IsTakeAway || cleanTableNo.startsWith('TW') ? 'TAKEAWAY' : 'DINE-IN')
       .input('tableNo', sql.NVarChar(50), cleanTableNo)
-      .input('section', sql.NVarChar(50), 'TAKEAWAY')
+      .input('section', sql.NVarChar(50), resolvedSection)
       .input('cashierId', sql.UniqueIdentifier, cashierId)
       .input('bizId', sql.UniqueIdentifier, order.BusinessUnitId || DEFAULT_GUID)
       .input('sysAmount', sql.Money, totalAmount)
@@ -4207,6 +4219,7 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
       .input('roundedBy', sql.Money, roundedBy)
       .input('startDate', sql.Date, formattedStartDate)
       .input('entryStatus', sql.VarChar(50), order.entry_status || 'K')
+      .input('serName', sql.NVarChar(50), isQROrder ? 'QR Order' : 'Kiosk')
       .input('terminalCode', sql.VarChar(50), terminalCode)
       .query(`
         INSERT INTO SettlementHeader (
@@ -4217,7 +4230,7 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
         ) VALUES (
           @sid, GETDATE(), GETDATE(), @subTotal, @totalTax, @discountAmount, 'fixed', 
           @billNo, @orderType, @tableNo, @section, @cashierId, @bizId, 
-          @sysAmount, @sysAmount, @cashierId, GETDATE(), 'Kiosk',
+          @sysAmount, @sysAmount, @cashierId, GETDATE(), @serName,
           0, 0, @roundedBy, @serviceCharge, @guestName, 1, 1, @takeawayCharge, @startDate, 0, @entryStatus, @terminalCode
         )
       `);

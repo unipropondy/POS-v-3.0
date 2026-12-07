@@ -641,47 +641,41 @@ export default function CustomerOrderStatusScreen() {
       </View>
     );
   }
+  const goToLogin = React.useCallback(() => {
+    const tid = orderContext?.tableId;
+    const tno = orderContext?.tableNo;
+    const sec = orderContext?.section || "SECTION_1";
+    if (tid) {
+      useCartStore.getState().clearTableSession(tid);
+    }
+    useOrderContextStore.getState().setOrderContext(null as any);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      const targetUrl =
+        tid && tno
+          ? `/customer?tableId=${encodeURIComponent(tid)}&tableNo=${encodeURIComponent(tno)}&section=${encodeURIComponent(sec)}`
+          : "/customer";
+      window.location.replace(targetUrl);
+      return;
+    }
+    if (tid && tno) {
+      router.replace({
+        pathname: "/customer" as any,
+        params: { tableId: tid, tableNo: tno, section: sec },
+      });
+    } else {
+      router.replace("/customer" as any);
+    }
+  }, [orderContext?.tableId, orderContext?.tableNo, orderContext?.section, router]);
+
   useEffect(() => {
     if (!isSettled) return;
     const timer = setTimeout(() => {
-      const tid = orderContext?.tableId;
-      const tno = orderContext?.tableNo;
-      const sec = orderContext?.section || "SECTION_1";
-      if (tid) {
-        useCartStore.getState().clearTableSession(tid);
-      }
-      useOrderContextStore.getState().setOrderContext(null as any);
-      if (tid && tno) {
-        router.replace({
-          pathname: "/customer" as any,
-          params: { tableId: tid, tableNo: tno, section: sec },
-        });
-      } else {
-        router.replace("/customer" as any);
-      }
+      goToLogin();
     }, 3000);
     return () => clearTimeout(timer);
-  }, [isSettled]);
+  }, [isSettled, goToLogin]);
 
   if (isSettled) {
-    const goToLogin = () => {
-      const tid = orderContext?.tableId;
-      const tno = orderContext?.tableNo;
-      const sec = orderContext?.section || "SECTION_1";
-      if (tid) {
-        useCartStore.getState().clearTableSession(tid);
-      }
-      useOrderContextStore.getState().setOrderContext(null as any);
-      if (tid && tno) {
-        router.replace({
-          pathname: "/customer" as any,
-          params: { tableId: tid, tableNo: tno, section: sec },
-        });
-      } else {
-        router.replace("/customer" as any);
-      }
-    };
-
     return (
       <View style={styles.settledContainer}>
         <View style={styles.settledCard}>
