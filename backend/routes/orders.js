@@ -4778,10 +4778,11 @@ router.post("/complete-online-payment", async (req, res) => {
             String(matchedSection) === "4" ||
             (tableNo && String(tableNo).trim().startsWith("TW"));
 
-          // Only Kiosk Dine-In stays open/PAID until KDS serves; Table QR pays after dining and closes/frees the table immediately.
+          // Kiosk orders (both Dine-In and Takeaway) pay before cooking, so they stay open with CurrentOrderId set until KDS serves.
+          // Table QR and QR Takeaway pay at the end and close/free the table immediately.
           isDineIn = !isTakeawayOrder && isKioskOrder;
 
-          if (isDineIn) {
+          if (isKioskOrder) {
             await atomicTx.request()
               .input("orderNo", sql.NVarChar(50), orderNo)
               .input("paidAmt", sql.Decimal(18, 2), verifiedPaidAmt || 0)
@@ -4959,9 +4960,9 @@ router.post("/complete-online-payment", async (req, res) => {
         }
       }
 
-      if (isDineIn && ioInst) {
+      if (isKioskOrder && ioInst) {
         const sectionMap = { "1": "SECTION_1", "2": "SECTION_2", "3": "SECTION_3", "4": "TAKEAWAY" };
-        const secStr = sectionMap[String(matchedSection)] || "SECTION_3";
+        const secStr = isTakeawayOrder ? "TAKEAWAY" : (sectionMap[String(matchedSection)] || "SECTION_3");
         const cleanTid = matchedTableId ? String(matchedTableId).replace(/^\{|\}$/g, "").trim().toLowerCase() : cleanId.toLowerCase();
 
         ioInst.emit("table_status_updated", {
@@ -4987,7 +4988,7 @@ router.post("/complete-online-payment", async (req, res) => {
           entryStatus: resolvedEntryStatus || null,
           items: Array.isArray(req.body.cart) ? req.body.cart : [],
           context: {
-            orderType: "DINE_IN",
+            orderType: isTakeawayOrder ? "TAKEAWAY" : "DINE_IN",
             tableId: cleanTid,
             tableNo: matchedTableNo,
             section: secStr,
