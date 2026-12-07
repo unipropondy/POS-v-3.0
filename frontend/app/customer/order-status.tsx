@@ -412,6 +412,7 @@ export default function CustomerOrderStatusScreen() {
   };
 
   const [isSettled, setIsSettled] = useState(false);
+  const [paidAmountDisplay, setPaidAmountDisplay] = useState<string | null>(null);
   const [showConfirmBillModal, setShowConfirmBillModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
@@ -640,36 +641,62 @@ export default function CustomerOrderStatusScreen() {
       </View>
     );
   }
+  useEffect(() => {
+    if (!isSettled) return;
+    const timer = setTimeout(() => {
+      const tid = orderContext?.tableId;
+      const tno = orderContext?.tableNo;
+      const sec = orderContext?.section || "SECTION_1";
+      if (tid) {
+        useCartStore.getState().clearTableSession(tid);
+      }
+      useOrderContextStore.getState().setOrderContext(null as any);
+      if (tid && tno) {
+        router.replace({
+          pathname: "/customer" as any,
+          params: { tableId: tid, tableNo: tno, section: sec },
+        });
+      } else {
+        router.replace("/customer" as any);
+      }
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isSettled]);
+
   if (isSettled) {
+    const goToLogin = () => {
+      const tid = orderContext?.tableId;
+      const tno = orderContext?.tableNo;
+      const sec = orderContext?.section || "SECTION_1";
+      if (tid) {
+        useCartStore.getState().clearTableSession(tid);
+      }
+      useOrderContextStore.getState().setOrderContext(null as any);
+      if (tid && tno) {
+        router.replace({
+          pathname: "/customer" as any,
+          params: { tableId: tid, tableNo: tno, section: sec },
+        });
+      } else {
+        router.replace("/customer" as any);
+      }
+    };
+
     return (
       <View style={styles.settledContainer}>
         <View style={styles.settledCard}>
-          <View style={styles.checkWrap}>
-            <Ionicons name="sparkles" size={48} color={Theme.primary} />
+          <View style={[styles.checkWrap, { backgroundColor: "#DCFCE7" }]}>
+            <Ionicons name="checkmark-circle" size={54} color="#10B981" />
           </View>
-          <Text style={styles.settledTitle}>Thank You!</Text>
-          <Text style={styles.settledSubtitle}>Your order has been fully settled and paid. We hope you enjoyed your meal!</Text>
-          
-          <TouchableOpacity 
-            style={styles.doneBtn} 
-            onPress={() => {
-              const tid = orderContext?.tableId;
-              const tno = orderContext?.tableNo;
-              const sec = orderContext?.section || "SECTION_1";
-              if (tid) {
-                useCartStore.getState().clearTableSession(tid);
-              }
-              if (tid && tno) {
-                router.replace({
-                  pathname: "/customer/menu" as any,
-                  params: { tableId: tid, tableNo: tno, section: sec },
-                });
-              } else {
-                router.replace("/customer/menu" as any);
-              }
-            }}
-          >
-            <Text style={styles.doneBtnText}>Back to Menu</Text>
+          <Text style={styles.settledTitle}>Payment Done! Thank You!</Text>
+          <Text style={styles.settledSubtitle}>
+            {paidAmountDisplay
+              ? `Your payment of ${paidAmountDisplay} was received and your order is complete.\nRedirecting to login...`
+              : "Your order has been fully settled and paid. Redirecting to login..."}
+          </Text>
+
+          <TouchableOpacity style={styles.doneBtn} onPress={goToLogin}>
+            <Text style={styles.doneBtnText}>Back to Login</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -820,7 +847,15 @@ export default function CustomerOrderStatusScreen() {
           setPaymentSent(false);
           setPaymentMethod(null);
           executeSendRequest("Paid Online via YeahPay");
-          Alert.alert("Payment Successful!", `Thank you! Your payment of ${currencySymbol}${amountToPay} via YeahPay was received.`);
+          if (orderContext?.tableId) {
+            useCartStore.getState().clearTableSession(orderContext.tableId);
+          }
+          if (typeof localStorage !== "undefined") {
+            localStorage.removeItem("isLoggedIn");
+            localStorage.removeItem("qr_pos_user");
+          }
+          setPaidAmountDisplay(`${currencySymbol}${amountToPay}`);
+          setIsSettled(true);
         }
       };
 

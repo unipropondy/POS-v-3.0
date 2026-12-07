@@ -4765,7 +4765,8 @@ router.post("/complete-online-payment", async (req, res) => {
             String(matchedSection) === "4" ||
             (tableNo && String(tableNo).trim().startsWith("TW"));
 
-          isDineIn = !isTakeawayOrder && (String(matchedSection) === "3" || String(matchedSection) === "1" || String(matchedSection) === "2" || isKioskOrder);
+          // Only Kiosk Dine-In stays open/PAID until KDS serves; Table QR pays after dining and closes/frees the table immediately.
+          isDineIn = !isTakeawayOrder && isKioskOrder;
 
           if (isDineIn) {
             await atomicTx.request()
