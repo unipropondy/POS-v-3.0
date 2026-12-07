@@ -288,6 +288,7 @@ const effectiveCashierKeySql = (
     WHEN ${shAlias}.CashierId IS NOT NULL
      AND LTRIM(RTRIM(CAST(${shAlias}.CashierId AS NVARCHAR(50)))) <> ''
      AND LTRIM(RTRIM(CAST(${shAlias}.CashierId AS NVARCHAR(50)))) <> '${DEFAULT_GUID}'
+     AND NOT (${entryExpr} = 'Q' AND EXISTS (SELECT 1 FROM UserMaster uk2 WHERE uk2.UserId = ${shAlias}.CashierId AND LOWER(LTRIM(RTRIM(ISNULL(uk2.UserName, '')))) = 'kiosk'))
       THEN CAST(${shAlias}.CashierId AS NVARCHAR(50))
     WHEN ${entryExpr} = 'K'
       THEN ISNULL((SELECT TOP 1 CAST(uk.UserId AS NVARCHAR(50)) FROM UserMaster uk WHERE LOWER(LTRIM(RTRIM(ISNULL(uk.UserName, '')))) = 'kiosk'), 'CHANNEL_KIOSK')

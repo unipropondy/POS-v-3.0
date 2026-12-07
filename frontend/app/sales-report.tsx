@@ -5063,7 +5063,10 @@ export default function SalesReport() {
                                 fontSize: 9,
                               }}
                             >
-                              {selectedOrder.SER_NAME}
+                              {String(selectedOrder?.entryStatus || selectedOrder?.entry_status || "").trim().toUpperCase() === "Q" &&
+                              String(selectedOrder.SER_NAME).trim().toLowerCase() === "kiosk"
+                                ? "QR Order"
+                                : selectedOrder.SER_NAME}
                             </Text>
                           </View>
                         )}
