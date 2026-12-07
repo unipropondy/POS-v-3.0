@@ -5073,6 +5073,8 @@ router.post("/complete-online-payment", async (req, res) => {
           orderId: orderNo,
           tableNo: resolvedPrintTable || cleanId || "TAKEAWAY",
           isPaid: true,
+          isKiosk: isKioskOrder,
+          skipReceipt: isKioskOrder,
           payMode: paymentMethod || "Yeahpay Paynow",
           io: ioInst,
         });

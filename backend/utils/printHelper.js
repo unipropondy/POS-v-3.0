@@ -813,7 +813,9 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
   }
 
   // ── C. PAYMENT RECEIPT / CHECKOUT BILL PRINTING ───────────────────────────
-  if (!isPaid && !isCheckoutBill) {
+  if (opts.skipReceipt) {
+    console.log(`[PrintHelper] ⏸️ Skipping network payment receipt for order ${orderId} (handled by Kiosk)`);
+  } else if (!isPaid && !isCheckoutBill) {
     console.log(`[PrintHelper] ⏸️ Order ${orderId} is not paid yet — skipping payment receipt.`);
   } else if (isPaid && !enableReceiptPrint) {
     console.log(`[PrintHelper] ⏸️ Receipt printing is DISABLED in General Settings — skipping receipt for order ${orderId}`);
