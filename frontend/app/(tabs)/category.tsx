@@ -573,14 +573,14 @@ const QSButton: React.FC<{
   <POSBrand onPress={onPress} compact={size < 36} />
 );
 
-// --- ROTATING SYNC ICON COMPONENT ---
-const RotatingSyncIcon = ({ size = 16, color = "#3b82f6" }: { size?: number; color?: string }) => {
+// --- ROTATING TERMINAL PAYMENT ICON COMPONENT ---
+const RotatingSyncIcon = ({ size = 24, color = "#2563EB" }: { size?: number; color?: string }) => {
   const spinValue = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     const anim = Animated.loop(
       Animated.timing(spinValue, {
         toValue: 1,
-        duration: 1500,
+        duration: 950,
         easing: Easing.linear,
         useNativeDriver: true,
       })
@@ -595,9 +595,32 @@ const RotatingSyncIcon = ({ size = 16, color = "#3b82f6" }: { size?: number; col
   });
 
   return (
-    <Animated.View style={{ transform: [{ rotate: spin }] }}>
-      <Ionicons name="sync" size={size} color={color} />
-    </Animated.View>
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: "#EFF6FF",
+        justifyContent: "center",
+        alignItems: "center",
+        ...Theme.shadowSm,
+      }}
+    >
+      <Animated.View
+        style={{
+          position: "absolute",
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          borderWidth: 2.5,
+          borderColor: "#DBEAFE",
+          borderTopColor: color,
+          borderRightColor: "#60A5FA",
+          transform: [{ rotate: spin }],
+        }}
+      />
+      <Ionicons name="card" size={Math.round(size * 0.48)} color={color} />
+    </View>
   );
 };
 
@@ -989,6 +1012,27 @@ const TableItemComponent = React.memo(
       }
     }
 
+    const terminalBadge =
+      terminalStatus && terminalStatus !== "idle" ? (
+        <TouchableOpacity
+          style={[
+            styles.terminalProcessingBadge,
+            (terminalStatus === "cancelled" || terminalStatus === "failed") &&
+              styles.terminalErrorBadge,
+          ]}
+          onPress={(e) => {
+            e.stopPropagation();
+            useTerminalPaymentStore.getState().clearSession(tableId);
+          }}
+        >
+          {terminalStatus === "processing" ? (
+            <RotatingSyncIcon size={24} color="#2563EB" />
+          ) : (
+            <Ionicons name="alert" size={16} color="#ffffff" />
+          )}
+        </TouchableOpacity>
+      ) : null;
+
     if (!isAbsoluteLayout) {
       return (
         <TouchableOpacity
@@ -1111,6 +1155,8 @@ const TableItemComponent = React.memo(
               ) : null}
             </View>
           )}
+
+          {terminalBadge}
         </TouchableOpacity>
       );
     }
@@ -1174,25 +1220,7 @@ const TableItemComponent = React.memo(
 
 
         {/* 🟢 LIVE TERMINAL INDICATOR: top-left spinner for processing, circular red error badge when cancelled/failed */}
-        {terminalStatus && terminalStatus !== "idle" && (
-          <TouchableOpacity
-            style={[
-              styles.terminalProcessingBadge,
-              (terminalStatus === "cancelled" || terminalStatus === "failed") &&
-              styles.terminalErrorBadge,
-            ]}
-            onPress={(e) => {
-              e.stopPropagation();
-              useTerminalPaymentStore.getState().clearSession(tableId);
-            }}
-          >
-            {terminalStatus === "processing" ? (
-              <RotatingSyncIcon size={20} color="#3b82f6" />
-            ) : (
-              <Ionicons name="alert" size={16} color="#ffffff" />
-            )}
-          </TouchableOpacity>
-        )}
+        {terminalBadge}
       </TouchableOpacity>
     );
   },

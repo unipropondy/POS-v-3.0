@@ -349,43 +349,46 @@ export default function PaymentScreen() {
             terminalSession.message
           );
         }
-      } else if (terminalSession.status === "cancelled") {
-        Alert.alert(
-          '❌ Transaction Cancelled',
-          'Payment was cancelled on the terminal. Please try again.',
-          [{ text: 'OK' }]
-        );
+      } else if (terminalSession.status === "cancelled" || terminalSession.status === "failed") {
+        const isCancelled = terminalSession.status === "cancelled";
+        const fallbackMsg = isCancelled
+          ? "❌ Transaction cancelled on terminal"
+          : "❌ Payment failed";
+        const errMsg = terminalSession.message || fallbackMsg;
+
         delete ongoingPayments[cacheKey];
-        if (context?.tableId) {
-          const tblIdStr = String(context.tableId);
-          useTerminalPaymentStore.getState().clearSession(tblIdStr);
-        }
         setProcessing(false);
-        setPaymentStatus("cancelled");
-        setPaymentMessage(terminalSession.message || '❌ Transaction cancelled on terminal');
-      } else if (terminalSession.status === "failed") {
-        Alert.alert(
-          '❌ Payment Failed',
-          terminalSession.message || 'Failed to connect to terminal',
-          [{ text: 'OK' }]
-        );
-        delete ongoingPayments[cacheKey];
-        if (context?.tableId) {
-          const tblIdStr = String(context.tableId);
-          useTerminalPaymentStore.getState().clearSession(tblIdStr);
+        setPaymentStatus(terminalSession.status);
+        setPaymentMessage(errMsg);
+
+        if (isFocused) {
+          const tblIdStr = context?.tableId ? String(context.tableId) : "";
+          Alert.alert(
+            isCancelled ? "❌ Transaction Cancelled" : "❌ Payment Failed",
+            isCancelled
+              ? "Payment was cancelled on the terminal. Please try again."
+              : terminalSession.message || "Failed to connect to terminal",
+            [
+              {
+                text: "OK",
+                onPress: () => {
+                  if (tblIdStr) {
+                    useTerminalPaymentStore.getState().clearSession(tblIdStr);
+                  }
+                },
+              },
+            ]
+          );
         }
-        setProcessing(false);
-        setPaymentStatus("failed");
-        setPaymentMessage(terminalSession.message || '❌ Payment failed');
       }
     } else {
-      if (paymentStatus !== "idle") {
+      if (paymentStatus === "processing") {
         setPaymentStatus("idle");
         setPaymentMessage("");
         setProcessing(false);
       }
     }
-  }, [terminalSession, cacheKey]);
+  }, [terminalSession, cacheKey, isFocused]);
 
   const settingsStore = useCompanySettingsStore((state: { settings: CompanySettings }) => state.settings);
   const currencySymbol = settingsStore.currencySymbol || "$";

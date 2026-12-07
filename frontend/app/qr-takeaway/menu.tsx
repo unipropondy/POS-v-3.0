@@ -398,6 +398,7 @@ export default function CustomerMenuScreen() {
   const [search, setSearch] = useState("");
   const [selectedKitchenId, setSelectedKitchenId] = useState<string | null>(null);
   const [dishGroups, setDishGroups] = useState<any[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
@@ -820,19 +821,34 @@ export default function CustomerMenuScreen() {
     }
   }, [kitchens]);
 
-  // Load groups for the selected Category
+  // Load groups for the selected Category (use cache synchronously to prevent flicker)
   useEffect(() => {
-    if (selectedKitchenId) {
-      fetchGroups(selectedKitchenId).then((groups) => {
-        const publishedGroups = groups.filter(g => isPublishedForQR(g.IsPublished));
-        setDishGroups(publishedGroups);
-        if (publishedGroups && publishedGroups.length > 0) {
-          setSelectedGroupId(publishedGroups[0].DishGroupId);
-        } else {
-          setSelectedGroupId(null);
-        }
-      });
+    if (!selectedKitchenId) return;
+    const cachedGroups = useMenuStore.getState().dishGroups[selectedKitchenId];
+    if (cachedGroups) {
+      const publishedGroups = cachedGroups.filter((g: any) => isPublishedForQR(g.IsPublished));
+      setDishGroups(publishedGroups);
+      setSelectedGroupId(publishedGroups.length > 0 ? publishedGroups[0].DishGroupId : null);
+      setGroupsLoading(false);
+      return;
     }
+
+    let cancelled = false;
+    setGroupsLoading(true);
+    fetchGroups(selectedKitchenId)
+      .then((groups) => {
+        if (cancelled) return;
+        const publishedGroups = groups.filter((g) => isPublishedForQR(g.IsPublished));
+        setDishGroups(publishedGroups);
+        setSelectedGroupId(publishedGroups.length > 0 ? publishedGroups[0].DishGroupId : null);
+      })
+      .finally(() => {
+        if (!cancelled) setGroupsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedKitchenId]);
 
   // 🔌 Real-time Socket Listener for Menu Updates (e.g. IsPublished toggle = 1 or 0)
@@ -1086,12 +1102,15 @@ export default function CustomerMenuScreen() {
       )}
 
       {/* Main Dishes Catalog */}
-      {isLoading || (allDishes.length === 0 && kitchens.length === 0) ? (
+      {isLoading || groupsLoading || (allDishes.length === 0 && kitchens.length === 0) ? (
         <ActivityIndicator size="large" color={Theme.primary} style={styles.loader} />
       ) : (
         <FlatList
           data={filteredDishes}
           keyExtractor={(item) => item.DishId || item.id}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

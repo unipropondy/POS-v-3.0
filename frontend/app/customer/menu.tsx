@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   View,
   Text,
@@ -398,6 +398,7 @@ export default function CustomerMenuScreen() {
   const [search, setSearch] = useState("");
   const [selectedKitchenId, setSelectedKitchenId] = useState<string | null>(null);
   const [dishGroups, setDishGroups] = useState<any[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
@@ -635,19 +636,34 @@ export default function CustomerMenuScreen() {
     }
   }, [kitchens]);
 
-  // Load groups for the selected Category
+  // Load groups for the selected Category (use cache synchronously to prevent flicker)
   useEffect(() => {
-    if (selectedKitchenId) {
-      fetchGroups(selectedKitchenId).then((groups) => {
-        const publishedGroups = groups.filter(g => isPublishedForQR(g.IsPublished));
-        setDishGroups(publishedGroups);
-        if (publishedGroups && publishedGroups.length > 0) {
-          setSelectedGroupId(publishedGroups[0].DishGroupId);
-        } else {
-          setSelectedGroupId(null);
-        }
-      });
+    if (!selectedKitchenId) return;
+    const cachedGroups = useMenuStore.getState().dishGroups[selectedKitchenId];
+    if (cachedGroups) {
+      const publishedGroups = cachedGroups.filter((g: any) => isPublishedForQR(g.IsPublished));
+      setDishGroups(publishedGroups);
+      setSelectedGroupId(publishedGroups.length > 0 ? publishedGroups[0].DishGroupId : null);
+      setGroupsLoading(false);
+      return;
     }
+
+    let cancelled = false;
+    setGroupsLoading(true);
+    fetchGroups(selectedKitchenId)
+      .then((groups) => {
+        if (cancelled) return;
+        const publishedGroups = groups.filter((g) => isPublishedForQR(g.IsPublished));
+        setDishGroups(publishedGroups);
+        setSelectedGroupId(publishedGroups.length > 0 ? publishedGroups[0].DishGroupId : null);
+      })
+      .finally(() => {
+        if (!cancelled) setGroupsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [selectedKitchenId]);
 
   // 🔌 Real-time Socket Listener for Menu Updates (e.g. IsPublished toggle = 1 or 0)
@@ -721,51 +737,53 @@ export default function CustomerMenuScreen() {
     return () => clearInterval(timer);
   }, []);
 
-  const filteredDishes = allDishes.filter((dish: any) => {
-    const isPub = dish.IsPublished !== undefined ? dish.IsPublished : dish.isPublished;
-    const catPub = dish.CategoryPublished !== undefined ? dish.CategoryPublished : dish.categoryPublished;
-    const grpPub = dish.GroupPublished !== undefined ? dish.GroupPublished : dish.groupPublished;
+  const filteredDishes = useMemo(() => {
+    return allDishes.filter((dish: any) => {
+      const isPub = dish.IsPublished !== undefined ? dish.IsPublished : dish.isPublished;
+      const catPub = dish.CategoryPublished !== undefined ? dish.CategoryPublished : dish.categoryPublished;
+      const grpPub = dish.GroupPublished !== undefined ? dish.GroupPublished : dish.groupPublished;
 
-    // Exclude if IsPublished = 1 on Dish, Category, or Group level
-    if (!isPublishedForQR(isPub) || !isPublishedForQR(catPub) || !isPublishedForQR(grpPub)) {
-      return false;
-    }
-
-    // Hide if outside AvailableTimeFrom and AvailableTimeTo range
-    const timeFrom = dish.AvailableTimeFrom || dish.availableTimeFrom;
-    const timeTo = dish.AvailableTimeTo || dish.availableTimeTo;
-    if (!isDishAvailableNow(timeFrom, timeTo, currentTime)) {
-      return false;
-    }
-
-    const query = search.trim().toLowerCase();
-    if (query.length > 0) {
-      const nameMatch = dish.Name?.toLowerCase().includes(query);
-      const descMatch = dish.Description?.toLowerCase().includes(query);
-      return nameMatch || descMatch;
-    }
-    
-    // Check if dish matches group (either primary DishGroupId or via DishGroupMapping)
-    const matchesDishGroupId = (groupId: string) => {
-      if (!groupId) return false;
-      if (dish.DishGroupId === groupId) return true;
-      if (dish.MappedGroupIds) {
-        const mappedArr = String(dish.MappedGroupIds).split(',').map(s => s.trim()).filter(Boolean);
-        return mappedArr.includes(groupId);
+      // Exclude if IsPublished = 1 on Dish, Category, or Group level
+      if (!isPublishedForQR(isPub) || !isPublishedForQR(catPub) || !isPublishedForQR(grpPub)) {
+        return false;
       }
-      return false;
-    };
 
-    // Check if the dish belongs to any group in the currently selected category
-    const belongsToCategory = dishGroups.some(g => matchesDishGroupId(g.DishGroupId));
-    
-    // If a group is selected, match it; otherwise ensure it belongs to the selected category
-    const matchesGroup = selectedGroupId
-      ? matchesDishGroupId(selectedGroupId)
-      : belongsToCategory;
-      
-    return matchesGroup;
-  });
+      // Hide if outside AvailableTimeFrom and AvailableTimeTo range
+      const timeFrom = dish.AvailableTimeFrom || dish.availableTimeFrom;
+      const timeTo = dish.AvailableTimeTo || dish.availableTimeTo;
+      if (!isDishAvailableNow(timeFrom, timeTo, currentTime)) {
+        return false;
+      }
+
+      const query = search.trim().toLowerCase();
+      if (query.length > 0) {
+        const nameMatch = dish.Name?.toLowerCase().includes(query);
+        const descMatch = dish.Description?.toLowerCase().includes(query);
+        return nameMatch || descMatch;
+      }
+
+      // Check if dish matches group (either primary DishGroupId or via DishGroupMapping)
+      const matchesDishGroupId = (groupId: string) => {
+        if (!groupId) return false;
+        if (dish.DishGroupId === groupId) return true;
+        if (dish.MappedGroupIds) {
+          const mappedArr = String(dish.MappedGroupIds).split(',').map(s => s.trim()).filter(Boolean);
+          return mappedArr.includes(groupId);
+        }
+        return false;
+      };
+
+      // Check if the dish belongs to any group in the currently selected category
+      const belongsToCategory = dishGroups.some(g => matchesDishGroupId(g.DishGroupId));
+
+      // If a group is selected, match it; otherwise ensure it belongs to the selected category
+      const matchesGroup = selectedGroupId
+        ? matchesDishGroupId(selectedGroupId)
+        : belongsToCategory;
+
+      return matchesGroup;
+    });
+  }, [allDishes, dishGroups, selectedGroupId, search, currentTime]);
 
   const handleAddSimple = (dish: any) => {
     const isSoldOut = dish.IsSoldOut === true || String(dish.IsSoldOut) === "1" || dish.IsSoldOut === 1 || dish.isSoldOut === true || String(dish.isSoldOut) === "1" || dish.isSoldOut === 1;
@@ -896,12 +914,15 @@ export default function CustomerMenuScreen() {
       )}
 
       {/* Main Dishes Catalog */}
-      {isLoading ? (
+      {isLoading || groupsLoading || (allDishes.length === 0 && kitchens.length === 0) ? (
         <ActivityIndicator size="large" color={Theme.primary} style={styles.loader} />
       ) : (
         <FlatList
           data={filteredDishes}
           keyExtractor={(item) => item.DishId || item.id}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl

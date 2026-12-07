@@ -22,6 +22,7 @@ import { API_URL } from "../../constants/Config";
 import { useOrderContextStore } from "../../stores/orderContextStore";
 import { useCartStore } from "../../stores/cartStore";
 import { useCompanySettingsStore } from "../../stores/companySettingsStore";
+import { useMenuStore } from "../../stores/menuStore";
 import { Theme } from "../../constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -230,8 +231,18 @@ export default function CustomerWelcomeScreen() {
 
   const foodEmojis = ["🍕", "🍔", "🌮", "🍜", "🍰", "☕"];
 
-  // Continuous subtle floating & pulsing animation
+  // Continuous subtle floating & pulsing animation + background menu prefetch
   useEffect(() => {
+    const menuState = useMenuStore.getState();
+    menuState.fetchMenu().then(() => {
+      const published = useMenuStore
+        .getState()
+        .kitchens.filter((k: any) => k.IsPublished !== 1 && k.IsPublished !== true && String(k.IsPublished) !== "1");
+      if (published.length > 0) {
+        useMenuStore.getState().fetchGroups(published[0].CategoryId);
+      }
+    }).catch(() => {});
+
     Animated.loop(
       Animated.sequence([
         Animated.timing(floatAnim, { toValue: -8, duration: 2200, useNativeDriver: true }),
