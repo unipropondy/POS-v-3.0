@@ -976,7 +976,9 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
             price: pType === "COMBO" ? pAmt : 0,
             discountValue: pDisc,
             qty: 1,
-            isTakeaway: false,
+            isTakeaway:
+              orderType.toUpperCase().includes("TAKEAWAY") ||
+              orderType.toUpperCase() === "TW",
             isServiceCharge: pType === "COMBO",
             isBogoFree: pType === "BOGO",
             isFlatDiscount: pType === "FLAT",
@@ -2409,7 +2411,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
             basePrice: comboPrice,
             qty: 1,
             PromotionType: "Combo",
-            isTakeaway: false,
+            isTakeaway: isTakeawayOrder,
             isServiceCharge: true,
           });
         } else if (pType === "BOGO") {
@@ -2435,7 +2437,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
             price: 0,
             qty: 1,
             PromotionType: "BOGO",
-            isTakeaway: baseItem?.isTakeaway || false,
+            isTakeaway: baseItem?.isTakeaway || isTakeawayOrder,
             isServiceCharge: false,
           });
         } else if (pType === "FLAT") {
@@ -2460,7 +2462,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
             discountValue: discVal,
             qty: 1,
             PromotionType: "Flat",
-            isTakeaway: false,
+            isTakeaway: isTakeawayOrder,
             isServiceCharge: false,
           });
         } else {
@@ -2486,7 +2488,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
             discountValue: discVal,
             qty: 1,
             PromotionType: "Percentage",
-            isTakeaway: false,
+            isTakeaway: isTakeawayOrder,
             isServiceCharge: false,
           });
         }

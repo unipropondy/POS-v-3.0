@@ -4698,6 +4698,7 @@ router.post("/complete-online-payment", async (req, res) => {
 
             const paidCart = cart.map((item) => ({
               ...item,
+              isTakeaway: isTakeawayOrderReq ? true : (item.isTakeaway || item.IsTakeaway || item.isTakeAway || item.IsTakeAway || false),
               status: "SENT",
               Status: "SENT",
               StatusCode: 2,
