@@ -574,7 +574,11 @@ export default function CustomerMenuScreen() {
     }
 
     setShowLogoutModal(false);
-    setIsSessionClosed(true);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.location.replace("/qr-takeaway");
+      return;
+    }
+    router.replace("/qr-takeaway" as any);
   };
 
   // Slide animation for floating cart

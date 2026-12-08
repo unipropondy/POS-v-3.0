@@ -41,6 +41,9 @@ export const useOrderContextStore = create<OrderContextState>()(
       activeSection: "SECTION_1",
       setOrderContext: (data) =>
         set((state) => {
+          if (!data) {
+            return { currentOrder: null };
+          }
           const mode: ServiceMode = data.orderType === "TAKEAWAY" ? "TAKEAWAY" : "DINE_IN";
           const sec = data.section || (mode === "TAKEAWAY" ? "TAKEAWAY" : state.activeSection || "SECTION_1");
           return {

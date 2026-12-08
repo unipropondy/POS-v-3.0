@@ -765,7 +765,11 @@ export default function CustomerOrderStatusScreen() {
     }
 
     setShowLogoutModal(false);
-    setIsSessionClosed(true);
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.location.replace("/qr-takeaway");
+      return;
+    }
+    router.replace("/qr-takeaway" as any);
   };
 
   if (isSessionClosed) {
