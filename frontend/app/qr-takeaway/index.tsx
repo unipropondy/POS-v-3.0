@@ -20,7 +20,7 @@ import {
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { API_URL } from "../../constants/Config";
 import { useOrderContextStore } from "../../stores/orderContextStore";
-import { useCartStore, getContextId } from "../../stores/cartStore";
+import { useCartStore, getContextId, setCartItemsGlobal } from "../../stores/cartStore";
 import { useCompanySettingsStore } from "../../stores/companySettingsStore";
 import { useMenuStore } from "../../stores/menuStore";
 import { Theme } from "../../constants/theme";
@@ -486,7 +486,7 @@ export default function CustomerWelcomeScreen() {
       useOrderContextStore.getState().setOrderContext(draftContext);
       const draftCtxId = getContextId(draftContext) || "TAKEAWAY_TAKEAWAY_DRAFT";
       useCartStore.getState().setCurrentContext(draftCtxId);
-      useCartStore.getState().setCartItemsGlobal(draftCtxId, [], true);
+      setCartItemsGlobal(draftCtxId, [], true);
     }
 
     router.replace("/qr-takeaway/menu" as any);

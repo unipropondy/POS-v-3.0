@@ -607,93 +607,45 @@ export default function CustomerMenuScreen() {
 
   const assigningRef = useRef(false);
 
-  // 🛡️ Ensure Takeaway Table Assignment is Active, Verified and Persisted
+  // 🛡️ Restore Takeaway session if already assigned (defer new TW assignment until Place Order)
   useEffect(() => {
-    const ensureTableAssigned = async () => {
-      if (isSessionClosed || assigningRef.current) return;
+    if (isSessionClosed) return;
 
-      let storedTableId: string | null = orderContext?.tableId || null;
-      let storedTableNo: string | null = orderContext?.tableNo || null;
-      if (!storedTableId && typeof sessionStorage !== "undefined") {
-        storedTableId = sessionStorage.getItem("qr_takeaway_tableId");
-        storedTableNo = sessionStorage.getItem("qr_takeaway_tableNo");
-      }
-      if (!storedTableId && typeof localStorage !== "undefined") {
-        storedTableId = localStorage.getItem("qr_takeaway_tableId");
-        storedTableNo = localStorage.getItem("qr_takeaway_tableNo");
-      }
+    let storedTableId: string | null = orderContext?.tableId || null;
+    let storedTableNo: string | null = orderContext?.tableNo || null;
+    if (!storedTableId && typeof sessionStorage !== "undefined") {
+      storedTableId = sessionStorage.getItem("qr_takeaway_tableId");
+      storedTableNo = sessionStorage.getItem("qr_takeaway_tableNo");
+    }
+    if (!storedTableId && typeof localStorage !== "undefined") {
+      storedTableId = localStorage.getItem("qr_takeaway_tableId");
+      storedTableNo = localStorage.getItem("qr_takeaway_tableNo");
+    }
 
-      // 🛡️ If table is already assigned and valid, DO NOT re-assign another table!
-      if (storedTableId && storedTableNo && String(storedTableNo).startsWith("TW")) {
-        if (orderContext?.tableId !== storedTableId) {
-          useOrderContextStore.getState().setOrderContext({
-            orderType: "TAKEAWAY",
-            tableId: storedTableId,
-            tableNo: storedTableNo,
-            section: "TAKEAWAY",
-            takeawayNo: storedTableNo,
-          });
-          useCartStore.getState().setCurrentContext(storedTableId);
-        }
-        return;
-      }
-
-      let sessId: string | null = null;
-      if (typeof window !== "undefined" && window.sessionStorage) {
-        sessId = window.sessionStorage.getItem("tw_session_token");
-        if (!sessId) {
-          sessId = "tw_sess_" + Date.now() + "_" + Math.random().toString(36).substring(2, 9);
-          window.sessionStorage.setItem("tw_session_token", sessId);
-        }
-      }
-
-      assigningRef.current = true;
-      try {
-        const res = await fetch(`${API_URL}/api/tables/auto-assign-takeaway`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ 
-            sessionId: sessId, 
-            tableId: storedTableId, 
-            customerName: userInfo?.FullName || userInfo?.UserName || "Takeaway", 
-            pax: 1 
-          }),
+    if (storedTableId && storedTableNo && storedTableNo !== "DRAFT") {
+      if (orderContext?.tableId !== storedTableId) {
+        useOrderContextStore.getState().setOrderContext({
+          orderType: "TAKEAWAY",
+          tableId: storedTableId,
+          tableNo: storedTableNo,
+          section: "TAKEAWAY",
+          takeawayNo: storedTableNo,
         });
-        const data = await res.json();
-        if (res.ok && data.success && data.table) {
-          const t = data.table;
-          const prevTableId = currentContextId || orderContext?.tableId;
-          
-          if (typeof sessionStorage !== "undefined") {
-            sessionStorage.setItem("qr_takeaway_tableId", t.tableId);
-            sessionStorage.setItem("qr_takeaway_tableNo", t.tableNo);
-          }
-          if (typeof localStorage !== "undefined") {
-            localStorage.setItem("qr_takeaway_tableId", t.tableId);
-            localStorage.setItem("qr_takeaway_tableNo", t.tableNo);
-          }
-          useOrderContextStore.getState().setOrderContext({
-            orderType: "TAKEAWAY",
-            tableId: t.tableId,
-            tableNo: t.tableNo,
-            section: "TAKEAWAY",
-            takeawayNo: t.tableNo,
-          });
-
-          if (prevTableId && prevTableId !== t.tableId) {
-            useCartStore.getState().clearTableSession(prevTableId);
-          }
-          useCartStore.getState().setCurrentContext(t.tableId);
-        }
-      } catch (e) {
-        console.warn("menu.tsx ensureTableAssigned error:", e);
-      } finally {
-        assigningRef.current = false;
+        useCartStore.getState().setCurrentContext(`TAKEAWAY_TAKEAWAY_${storedTableNo}`);
       }
-    };
+      return;
+    }
 
-    ensureTableAssigned();
-  }, []);
+    // Ensure local draft context exists without locking any TW table in DB
+    if (!orderContext) {
+      useOrderContextStore.getState().setOrderContext({
+        orderType: "TAKEAWAY",
+        section: "TAKEAWAY",
+        takeawayNo: "DRAFT",
+      });
+      useCartStore.getState().setCurrentContext("TAKEAWAY_TAKEAWAY_DRAFT");
+    }
+  }, [isSessionClosed]);
 
   const getDishQtyInCart = (dishId: string) => {
     if (!currentContextId) return 0;

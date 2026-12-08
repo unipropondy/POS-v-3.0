@@ -20,7 +20,7 @@ import {
 } from "react-native";
 import { API_URL } from "../../constants/Config";
 import { Theme } from "../../constants/theme";
-import { useCartStore } from "../../stores/cartStore";
+import { useCartStore, setCartItemsGlobal } from "../../stores/cartStore";
 import { useCompanySettingsStore } from "../../stores/companySettingsStore";
 import { useGeneralSettingsStore } from "../../stores/generalSettingsStore";
 import { useOrderContextStore } from "../../stores/orderContextStore";
@@ -437,8 +437,8 @@ export default function CustomerCartScreen() {
     const prevCtxId = currentContextId;
     useCartStore.getState().setCurrentContext(nextCtxId);
     if (prevCtxId && prevCtxId !== nextCtxId) {
-      useCartStore.getState().setCartItemsGlobal(nextCtxId, currentCart, true);
-      useCartStore.getState().setCartItemsGlobal(prevCtxId, [], true);
+      setCartItemsGlobal(nextCtxId, currentCart, true);
+      setCartItemsGlobal(prevCtxId, [], true);
     }
     return { tableId: assignedTableId, tableNo: assignedTableNo, contextId: nextCtxId };
   };
