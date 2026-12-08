@@ -352,11 +352,12 @@ export function useGlobalSocketSync() {
       }
 
       const currentOrder = useOrderContextStore.getState().currentOrder;
-      const targetTableId = payload.tableId; 
-      
-      if (targetTableId) {
-        throttledFetch(targetTableId);
-      } else if (currentOrder?.tableId) {
+      const cleanTarget = String(payload.tableId || "").replace(/^\{|\}$/g, "").trim().toLowerCase();
+      const cleanCurrent = String(currentOrder?.tableId || "").replace(/^\{|\}$/g, "").trim().toLowerCase();
+
+      if (cleanTarget && cleanCurrent && cleanTarget === cleanCurrent && currentOrder?.tableId) {
+        throttledFetch(currentOrder.tableId);
+      } else if (!cleanTarget && currentOrder?.tableId) {
         throttledFetch(currentOrder.tableId);
       }
     };

@@ -382,16 +382,80 @@ export default function CustomerCartScreen() {
     }
   };
 
+  // Atomically claim a TW1-TW20 slot at Place Order time if not yet assigned
+  const ensureAssignedTakeawayTable = async (): Promise<{ tableId: string; tableNo: string; contextId: string } | null> => {
+    if (orderContext?.tableId && orderContext?.tableNo && orderContext.tableNo !== "DRAFT") {
+      const ctxId =
+        useCartStore.getState().currentContextId ||
+        `TAKEAWAY_TAKEAWAY_${orderContext.tableNo}`;
+      return { tableId: orderContext.tableId, tableNo: orderContext.tableNo, contextId: ctxId };
+    }
+
+    const sessionId =
+      (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("tw_session_token") : null) ||
+      `tw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem("tw_session_token", sessionId);
+    }
+
+    const customerName = userInfo?.FullName || userInfo?.UserName || "Takeaway";
+    const assignRes = await fetch(`${API_URL}/api/tables/auto-assign-takeaway`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, customerName, pax: 1 }),
+    });
+    const assignData = await assignRes.json();
+    if (!assignRes.ok || !assignData.success || !assignData.table) {
+      const errMsg =
+        assignData?.message ||
+        "All takeaway tables are currently occupied. Please wait a moment or place your order at the counter.";
+      Alert.alert("Takeaway Unavailable", errMsg);
+      return null;
+    }
+
+    const assignedTableId = String(assignData.table.tableId);
+    const assignedTableNo = String(assignData.table.tableNo);
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("qr_takeaway_tableId", assignedTableId);
+      localStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
+      localStorage.setItem("qr_takeaway_section", "TAKEAWAY");
+    }
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem("qr_takeaway_tableId", assignedTableId);
+      sessionStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
+    }
+
+    const nextContext = {
+      orderType: "TAKEAWAY" as const,
+      tableId: assignedTableId,
+      tableNo: assignedTableNo,
+      section: "TAKEAWAY",
+      takeawayNo: assignedTableNo,
+    };
+    useOrderContextStore.getState().setOrderContext(nextContext);
+    const nextCtxId = `TAKEAWAY_TAKEAWAY_${assignedTableNo}`;
+    const prevCtxId = currentContextId;
+    useCartStore.getState().setCurrentContext(nextCtxId);
+    if (prevCtxId && prevCtxId !== nextCtxId) {
+      useCartStore.getState().setCartItemsGlobal(nextCtxId, currentCart, true);
+      useCartStore.getState().setCartItemsGlobal(prevCtxId, [], true);
+    }
+    return { tableId: assignedTableId, tableNo: assignedTableNo, contextId: nextCtxId };
+  };
+
   // 📦 Step 1: Submit order to backend (unpaid — no KOT print yet)
-  const submitOrderToBackend = async (): Promise<boolean> => {
+  const submitOrderToBackend = async (): Promise<{ orderId: string | boolean; tableId: string; tableNo: string; contextId: string } | false> => {
     try {
+      const assigned = await ensureAssignedTakeawayTable();
+      if (!assigned) return false;
+
       const sendResponse = await fetch(`${API_URL}/api/orders/send`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tableId: orderContext!.tableId || "TAKEAWAY",
+          tableId: assigned.tableId,
           orderType: "TAKEAWAY",
-          takeawayNo: orderContext!.tableNo || "TW",
+          takeawayNo: assigned.tableNo,
           entryStatus: "q",
           discountAmount: discountAmt,
           discountRemarks: applyPromo && activePromoCode ? `Applied Promo Code: ${activePromoCode}` : null,
@@ -419,20 +483,20 @@ export default function CustomerCartScreen() {
 
       if (sendResponse.ok) {
         const responseData = await sendResponse.json().catch(() => ({}));
-        const orderId = responseData?.orderId || responseData?.OrderId || orderContext!.tableId;
+        const orderId = responseData?.orderId || responseData?.OrderId || assigned.tableId;
         setPendingOrderId(orderId);
         if (typeof localStorage !== "undefined" && orderId) {
           localStorage.setItem("last_tw_order_id", String(orderId));
         }
-        if (orderContext?.tableId) {
-          useCartStore.getState().setTableOrderId(orderContext.tableId, orderId);
-        }
-        if (orderContext && orderId) {
-          useOrderContextStore.getState().setOrderContext({
-            ...orderContext,
-            orderId: String(orderId),
-          });
-        }
+        useCartStore.getState().setTableOrderId(assigned.tableId, orderId);
+        useOrderContextStore.getState().setOrderContext({
+          orderType: "TAKEAWAY",
+          tableId: assigned.tableId,
+          tableNo: assigned.tableNo,
+          section: "TAKEAWAY",
+          takeawayNo: assigned.tableNo,
+          orderId: String(orderId),
+        });
 
         // Update promo balance
         if (applyPromo && activePromoCode) {
@@ -447,7 +511,7 @@ export default function CustomerCartScreen() {
         }
 
         // Mark local cart items as SENT
-        const ctxId = currentContextId;
+        const ctxId = assigned.contextId;
         if (ctxId) {
           useCartStore.setState((state) => {
             const existing = state.carts[ctxId] || [];
@@ -458,7 +522,7 @@ export default function CustomerCartScreen() {
           });
         }
         cancelPendingSync();
-        return orderId || true;
+        return { orderId: orderId || true, tableId: assigned.tableId, tableNo: assigned.tableNo, contextId: assigned.contextId };
       } else {
         const errText = await sendResponse.text();
         console.error("Order Send Error:", errText);
@@ -479,12 +543,12 @@ export default function CustomerCartScreen() {
     setIsAnimating(true);
     setSubmitting(true);
 
-    const success = await submitOrderToBackend();
+    const submitResult = await submitOrderToBackend();
 
     setSubmitting(false);
     setIsAnimating(false);
 
-    if (!success) {
+    if (!submitResult) {
       setIsProcessingCashier(false);
       setShowPaymentModal(true);
       return;
@@ -495,10 +559,10 @@ export default function CustomerCartScreen() {
       await fetch(`${API_URL}/api/orders/payment-status`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tableId: orderContext!.tableId, paymentStatus: 2 }),
+        body: JSON.stringify({ tableId: submitResult.tableId, paymentStatus: 2 }),
       });
       // Also call checkoutOrder so cashier's POS sees the table as needing payment
-      try { await checkoutOrder(orderContext!.tableId || ""); } catch (e) { }
+      try { await checkoutOrder(submitResult.tableId); } catch (e) { }
     } catch (e) {
       console.warn("Pay-at-cashier notification error:", e);
     } finally {
@@ -537,12 +601,12 @@ export default function CustomerCartScreen() {
           setIsAnimating(true);
           setSubmitting(true);
 
-          const createdOrderId = await submitOrderToBackend();
+          const submitResult = await submitOrderToBackend();
 
-          if (createdOrderId) {
+          if (submitResult) {
             try {
-              const effectiveOrderId = (typeof createdOrderId === "string" && createdOrderId !== "true")
-                ? createdOrderId
+              const effectiveOrderId = (typeof submitResult.orderId === "string" && submitResult.orderId !== "true")
+                ? submitResult.orderId
                 : (pendingOrderId || (typeof localStorage !== "undefined" ? localStorage.getItem("last_tw_order_id") : undefined));
 
               // 🔑 TRIGGER BACKEND PRINT & AUTO-SETTLEMENT: call payment-status = 1
@@ -551,7 +615,7 @@ export default function CustomerCartScreen() {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                  tableId: orderContext!.tableId,
+                  tableId: submitResult.tableId,
                   paymentStatus: 1,
                   payMode: "Yeahpay Paynow",
                   orderId: effectiveOrderId,
@@ -563,15 +627,13 @@ export default function CustomerCartScreen() {
             }
 
             // Hydrate cart from DB then navigate
-            if (orderContext?.tableId) {
-              try { await useCartStore.getState().fetchCartFromDB(orderContext.tableId, true); } catch (e) { }
-            }
+            try { await useCartStore.getState().fetchCartFromDB(submitResult.tableId, true); } catch (e) { }
           }
 
           setSubmitting(false);
           setIsAnimating(false);
 
-          if (createdOrderId) {
+          if (submitResult) {
             // Automatically redirect customer to the Order Status page
             router.replace("/qr-takeaway/order-status" as any);
           } else if (Platform.OS === "web" && typeof window !== "undefined") {

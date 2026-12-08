@@ -1468,8 +1468,15 @@ export const useCartStore = create<CartState>()(
 
             if (activeOrderObj) {
               const cleanActiveTableId = String(activeOrderObj.tableId || "").replace(/^\{|\}$/g, "").trim().toLowerCase();
-              if (cleanActiveTableId === cleanTableId || (activeOrderObj.section && activeOrderObj.tableNo)) {
+              const cleanActiveTableNo = String(activeOrderObj.tableNo || "").trim().toLowerCase();
+              if (
+                (cleanActiveTableId && cleanActiveTableId === cleanTableId) ||
+                (!cleanActiveTableId && cleanActiveTableNo && cleanActiveTableNo === cleanTableId)
+              ) {
                 currentContext = getContextId(activeOrderObj) || currentContext;
+              } else if (cleanActiveTableId && cleanTableId && cleanActiveTableId !== cleanTableId) {
+                // Fetch is for a different table than the active screen — do not overwrite active screen's context
+                currentContext = null;
               }
             }
 

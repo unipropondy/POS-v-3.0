@@ -687,11 +687,9 @@ router.post("/auto-assign-takeaway", async (req, res) => {
             tm.TableId,
             tm.TableNumber,
             tm.DiningSection,
-            CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) as TwNum
+            TRY_CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) as TwNum
           FROM TableMaster tm WITH (UPDLOCK, ROWLOCK, HOLDLOCK)
           WHERE tm.DiningSection = '4'
-            AND tm.TableNumber LIKE 'TW[0-9]%'
-            AND CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) BETWEEN 1 AND 20
             AND (
               -- Either completely empty/free
               (tm.Status = 0 OR tm.Status IS NULL)
@@ -722,7 +720,10 @@ router.post("/auto-assign-takeaway", async (req, res) => {
               SELECT 1 FROM CartItems ci WITH (NOLOCK)
               WHERE (ci.CartId = CAST(tm.TableId AS NVARCHAR(128)) OR ci.CartId = tm.TableNumber)
             )
-          ORDER BY CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) ASC;
+          ORDER BY
+            CASE WHEN tm.TableNumber LIKE 'TW[0-9]%' AND TRY_CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) IS NOT NULL THEN 0 ELSE 1 END ASC,
+            TRY_CAST(REPLACE(tm.TableNumber, 'TW', '') AS INT) ASC,
+            tm.TableNumber ASC;
         `;
       }
 

@@ -453,71 +453,43 @@ export default function CustomerWelcomeScreen() {
       }));
     }
 
-    setAuthLoading(true);
-    try {
-      const sessionId = getTakeawaySessionId();
-      const existingTid = scannedTable?.tableId || (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("qr_takeaway_tableId") : null);
-      const customerName = user.fullName || user.userName || "Takeaway";
-      const assignRes = await fetch(`${API_URL}/api/tables/auto-assign-takeaway`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionId,
-          tableId: existingTid,
-          customerName,
-          pax: 1,
-        }),
-      });
-
-      const assignData = await assignRes.json();
-
-      if (!assignRes.ok || !assignData.success || !assignData.table) {
-        setAuthLoading(false);
-        const errMsg = assignData.message || "All takeaway tables (TW1–TW20) are currently occupied. Please wait a moment or place your order at the counter.";
-        Alert.alert("Takeaway Unavailable", errMsg);
-        return;
-      }
-
-      const assignedTable = assignData.table;
-      const assignedTableId = assignedTable.tableId;
-      const assignedTableNo = assignedTable.tableNo;
-
+    // Only use an explicit table from QR params if provided; otherwise defer TW1-TW20 assignment until Place Order
+    const explicitTid = scannedTable?.tableId;
+    const explicitTno = scannedTable?.tableNo;
+    if (explicitTid && explicitTno) {
+      const nextContext = {
+        orderType: "TAKEAWAY" as const,
+        tableId: explicitTid,
+        tableNo: explicitTno,
+        section: "TAKEAWAY",
+        takeawayNo: explicitTno,
+      };
+      useOrderContextStore.getState().setOrderContext(nextContext);
+      const contextId = getContextId(nextContext) || explicitTid;
+      useCartStore.getState().setCurrentContext(contextId);
+    } else {
       if (typeof localStorage !== "undefined") {
-        if (!existingTid || existingTid !== assignedTableId) {
-          localStorage.removeItem("last_tw_order_id");
-        }
-        localStorage.setItem("qr_takeaway_tableId", assignedTableId);
-        localStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
+        localStorage.removeItem("last_tw_order_id");
+        localStorage.removeItem("qr_takeaway_tableId");
+        localStorage.removeItem("qr_takeaway_tableNo");
         localStorage.setItem("qr_takeaway_section", "TAKEAWAY");
       }
       if (typeof sessionStorage !== "undefined") {
-        sessionStorage.setItem("qr_takeaway_tableId", assignedTableId);
-        sessionStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
+        sessionStorage.removeItem("qr_takeaway_tableId");
+        sessionStorage.removeItem("qr_takeaway_tableNo");
       }
-
-      const nextContext = {
+      const draftContext = {
         orderType: "TAKEAWAY" as const,
-        tableId: assignedTableId,
-        tableNo: assignedTableNo,
         section: "TAKEAWAY",
-        takeawayNo: assignedTableNo,
+        takeawayNo: "DRAFT",
       };
-      useOrderContextStore.getState().setOrderContext(nextContext);
-
-      const contextId = getContextId(nextContext) || assignedTableId;
-      useCartStore.getState().setCurrentContext(contextId);
-      if (!existingTid || existingTid !== assignedTableId) {
-        useCartStore.getState().setCartItemsGlobal(contextId, [], true);
-      }
-      router.replace("/qr-takeaway/menu" as any);
-    } catch (assignErr: any) {
-      console.error("Auto table assign error:", assignErr);
-      setAuthLoading(false);
-      Alert.alert(
-        "Connection Error",
-        "Could not assign a takeaway table. Please check your internet connection and try again."
-      );
+      useOrderContextStore.getState().setOrderContext(draftContext);
+      const draftCtxId = getContextId(draftContext) || "TAKEAWAY_TAKEAWAY_DRAFT";
+      useCartStore.getState().setCurrentContext(draftCtxId);
+      useCartStore.getState().setCartItemsGlobal(draftCtxId, [], true);
     }
+
+    router.replace("/qr-takeaway/menu" as any);
   };
 
   const handlePaxConfirm = async () => {
