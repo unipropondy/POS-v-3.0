@@ -801,29 +801,56 @@ export default function CustomerOrderStatusScreen() {
       </View>
     );
   }
+  const goToLogin = React.useCallback(() => {
+    const tid = orderContext?.tableId;
+    const tno = orderContext?.tableNo;
+    const sec = orderContext?.section || "TAKEAWAY";
+    if (tid) {
+      useCartStore.getState().clearTableSession(tid, sec, tno);
+    }
+    useOrderContextStore.getState().setOrderContext(null as any);
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("tw_session_token");
+      sessionStorage.removeItem("qr_takeaway_tableId");
+      sessionStorage.removeItem("qr_takeaway_tableNo");
+    }
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("isLoggedIn");
+      localStorage.removeItem("qr_pos_user");
+      localStorage.removeItem("qr_takeaway_tableId");
+      localStorage.removeItem("qr_takeaway_tableNo");
+      localStorage.removeItem("qr_takeaway_section");
+      localStorage.removeItem("last_tw_order_id");
+    }
+    if (Platform.OS === "web" && typeof window !== "undefined") {
+      window.location.replace("/qr-takeaway");
+      return;
+    }
+    router.replace("/qr-takeaway" as any);
+  }, [orderContext?.tableId, orderContext?.tableNo, orderContext?.section, router]);
+
+  useEffect(() => {
+    if (!isSettled) return;
+    const timer = setTimeout(() => {
+      goToLogin();
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [isSettled, goToLogin]);
+
   if (isSettled) {
     return (
       <View style={styles.settledContainer}>
         <View style={styles.settledCard}>
-          <View style={styles.checkWrap}>
-            <Ionicons name="sparkles" size={48} color={Theme.primary} />
+          <View style={[styles.checkWrap, { backgroundColor: "#DCFCE7" }]}>
+            <Ionicons name="checkmark-circle" size={54} color="#10B981" />
           </View>
-          <Text style={styles.settledTitle}>Thank You!</Text>
-          <Text style={styles.settledSubtitle}>Your order has been fully settled and paid. We hope you enjoyed your meal!</Text>
-          
-          <TouchableOpacity 
-            style={styles.doneBtn} 
-            onPress={() => {
-              const tid = orderContext?.tableId;
-              const tno = orderContext?.tableNo;
-              const sec = orderContext?.section || "TAKEAWAY";
-              if (tid) {
-                useCartStore.getState().clearTableSession(tid, sec, tno);
-              }
-              router.replace("/qr-takeaway/menu" as any);
-            }}
-          >
-            <Text style={styles.doneBtnText}>Back to Menu</Text>
+          <Text style={styles.settledTitle}>Payment Done! Thank You!</Text>
+          <Text style={styles.settledSubtitle}>
+            Your order has been fully settled and paid. Redirecting to login...
+          </Text>
+
+          <TouchableOpacity style={styles.doneBtn} onPress={goToLogin}>
+            <Text style={styles.doneBtnText}>Back to Login</Text>
           </TouchableOpacity>
         </View>
       </View>
