@@ -631,7 +631,7 @@ export default function CustomerMenuScreen() {
           section: "TAKEAWAY",
           takeawayNo: storedTableNo,
         });
-        useCartStore.getState().setCurrentContext(`TAKEAWAY_TAKEAWAY_${storedTableNo}`);
+        useCartStore.getState().setCurrentContext(`TAKEAWAY_${storedTableNo}`);
       }
       return;
     }
@@ -643,7 +643,7 @@ export default function CustomerMenuScreen() {
         section: "TAKEAWAY",
         takeawayNo: "DRAFT",
       });
-      useCartStore.getState().setCurrentContext("TAKEAWAY_TAKEAWAY_DRAFT");
+      useCartStore.getState().setCurrentContext("TAKEAWAY_DRAFT");
     }
   }, [isSessionClosed]);
 

@@ -541,8 +541,9 @@ export const useCartStore = create<CartState>()(
         const { fetchCartFromDB, carts } = get();
         const orderContext = useOrderContextStore.getState().currentOrder;
         const tableId = orderContext?.tableId;
+        const isLocalDraft = orderContext?.orderType === "TAKEAWAY" && !tableId;
 
-        if (!tableId) return "";
+        if (!tableId && !isLocalDraft) return "";
 
         let currentContextId = get().currentContextId;
         if (!currentContextId && orderContext) {
@@ -741,8 +742,9 @@ export const useCartStore = create<CartState>()(
         const { fetchCartFromDB, currentContextId, _syncTimeout, _syncAbortControllers } = get();
         const orderContext = useOrderContextStore.getState().currentOrder;
         const tableId = orderContext?.tableId;
+        const isLocalDraft = orderContext?.orderType === "TAKEAWAY" && !tableId;
 
-        if (!tableId || !currentContextId) return;
+        if ((!tableId && !isLocalDraft) || !currentContextId) return;
         if (get().deletingItems.has(lineItemId)) return; // 🛡️ Double-click protection
 
         const newVersion = (get().operationVersion[currentContextId] || 0) + 1;
@@ -780,6 +782,15 @@ export const useCartStore = create<CartState>()(
             cartQtyMap: { ...state.cartQtyMap, [currentContextId]: newQtyMap }
           };
         });
+
+        if (!tableId) {
+          set((state) => {
+            const nextDeleting = new Set(state.deletingItems);
+            nextDeleting.delete(lineItemId);
+            return { deletingItems: nextDeleting };
+          });
+          return;
+        }
 
         try {
           socket.emit("cart_change", {
@@ -843,8 +854,9 @@ export const useCartStore = create<CartState>()(
         const { fetchCartFromDB, currentContextId, _syncTimeout, _syncAbortControllers } = get();
         const orderContext = useOrderContextStore.getState().currentOrder;
         const tableId = orderContext?.tableId;
+        const isLocalDraft = orderContext?.orderType === "TAKEAWAY" && !tableId;
 
-        if (!tableId || !currentContextId) return;
+        if ((!tableId && !isLocalDraft) || !currentContextId) return;
 
         const newVersion = (get().operationVersion[currentContextId] || 0) + 1;
         const now = Date.now();
@@ -890,6 +902,11 @@ export const useCartStore = create<CartState>()(
             deletedItemsShield: newShield,
           };
         });
+
+        if (!tableId) {
+          set((state) => ({ isClearing: { ...state.isClearing, [currentContextId]: false } }));
+          return;
+        }
 
         try {
           socket.emit("cart_change", {

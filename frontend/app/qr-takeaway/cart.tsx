@@ -387,7 +387,7 @@ export default function CustomerCartScreen() {
     if (orderContext?.tableId && orderContext?.tableNo && orderContext.tableNo !== "DRAFT") {
       const ctxId =
         useCartStore.getState().currentContextId ||
-        `TAKEAWAY_TAKEAWAY_${orderContext.tableNo}`;
+        `TAKEAWAY_${orderContext.tableNo}`;
       return { tableId: orderContext.tableId, tableNo: orderContext.tableNo, contextId: ctxId };
     }
 
@@ -433,7 +433,7 @@ export default function CustomerCartScreen() {
       takeawayNo: assignedTableNo,
     };
     useOrderContextStore.getState().setOrderContext(nextContext);
-    const nextCtxId = `TAKEAWAY_TAKEAWAY_${assignedTableNo}`;
+    const nextCtxId = `TAKEAWAY_${assignedTableNo}`;
     const prevCtxId = currentContextId;
     useCartStore.getState().setCurrentContext(nextCtxId);
     if (prevCtxId && prevCtxId !== nextCtxId) {
