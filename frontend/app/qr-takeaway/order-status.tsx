@@ -557,12 +557,32 @@ export default function CustomerOrderStatusScreen() {
 
   // 🚀 Single consolidated polling & sync effect: avoids rapid duplicate invocations
   useEffect(() => {
-    if (orderContext) {
-      const ctxId = getContextId(orderContext);
+    let activeCtx = orderContext;
+    if (!activeCtx || (!activeCtx.tableId && !activeCtx.tableNo)) {
+      const storedTid =
+        (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("qr_takeaway_tableId") : null) ||
+        (typeof localStorage !== "undefined" ? localStorage.getItem("qr_takeaway_tableId") : null);
+      const storedTno =
+        (typeof sessionStorage !== "undefined" ? sessionStorage.getItem("qr_takeaway_tableNo") : null) ||
+        (typeof localStorage !== "undefined" ? localStorage.getItem("qr_takeaway_tableNo") : null);
+      if (storedTid || storedTno) {
+        activeCtx = {
+          orderType: "TAKEAWAY",
+          tableId: storedTid || storedTno || undefined,
+          tableNo: storedTno || storedTid || undefined,
+          section: "TAKEAWAY",
+          takeawayNo: storedTno || storedTid || undefined,
+        };
+        useOrderContextStore.getState().setOrderContext(activeCtx);
+      }
+    }
+
+    if (activeCtx) {
+      const ctxId = getContextId(activeCtx);
       if (ctxId) {
         setCurrentContext(ctxId);
       }
-      const targetTableId = orderContext.tableId || orderContext.tableNo;
+      const targetTableId = activeCtx.tableId || activeCtx.tableNo;
       if (targetTableId) {
         fetchCartFromDB(targetTableId, true);
       }

@@ -20,7 +20,7 @@ import {
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { API_URL } from "../../constants/Config";
 import { useOrderContextStore } from "../../stores/orderContextStore";
-import { useCartStore } from "../../stores/cartStore";
+import { useCartStore, getContextId } from "../../stores/cartStore";
 import { useCompanySettingsStore } from "../../stores/companySettingsStore";
 import { useMenuStore } from "../../stores/menuStore";
 import { Theme } from "../../constants/theme";
@@ -483,6 +483,9 @@ export default function CustomerWelcomeScreen() {
       const assignedTableNo = assignedTable.tableNo;
 
       if (typeof localStorage !== "undefined") {
+        if (!existingTid || existingTid !== assignedTableId) {
+          localStorage.removeItem("last_tw_order_id");
+        }
         localStorage.setItem("qr_takeaway_tableId", assignedTableId);
         localStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
         localStorage.setItem("qr_takeaway_section", "TAKEAWAY");
@@ -492,16 +495,20 @@ export default function CustomerWelcomeScreen() {
         sessionStorage.setItem("qr_takeaway_tableNo", assignedTableNo);
       }
 
-      useOrderContextStore.getState().setOrderContext({
-        orderType: "TAKEAWAY",
+      const nextContext = {
+        orderType: "TAKEAWAY" as const,
         tableId: assignedTableId,
         tableNo: assignedTableNo,
         section: "TAKEAWAY",
         takeawayNo: assignedTableNo,
-      });
+      };
+      useOrderContextStore.getState().setOrderContext(nextContext);
 
-      const contextId = assignedTableId;
+      const contextId = getContextId(nextContext) || assignedTableId;
       useCartStore.getState().setCurrentContext(contextId);
+      if (!existingTid || existingTid !== assignedTableId) {
+        useCartStore.getState().setCartItemsGlobal(contextId, [], true);
+      }
       router.replace("/qr-takeaway/menu" as any);
     } catch (assignErr: any) {
       console.error("Auto table assign error:", assignErr);
