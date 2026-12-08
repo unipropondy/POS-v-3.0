@@ -392,7 +392,7 @@ export default function CustomerWelcomeScreen() {
         section: "TAKEAWAY",
         takeawayNo: explicit.tableNo,
       });
-      useCartStore.getState().setCurrentContext(explicit.tableId);
+      useCartStore.getState().setCurrentContext(`TAKEAWAY_${explicit.tableNo}`);
       return;
     }
 

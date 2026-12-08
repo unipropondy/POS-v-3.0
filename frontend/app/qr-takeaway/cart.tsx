@@ -660,8 +660,8 @@ export default function CustomerCartScreen() {
       Alert.alert("Cart Empty", "Please add items to your cart first.");
       return;
     }
-    if (!orderContext?.tableId) {
-      Alert.alert("Error", "Table session not found. Please restart.");
+    if (!orderContext || orderContext.orderType !== "TAKEAWAY") {
+      Alert.alert("Error", "Takeaway session not found. Please restart.");
       return;
     }
 
