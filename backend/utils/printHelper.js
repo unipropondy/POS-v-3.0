@@ -551,7 +551,7 @@ function formatReceiptThermalText(saleData, companySettings = {}, discountInfo =
  * @param {object} opts  - { orderId, tableNo, sentItems, isAdditional, isPaid, payMode, io, ... }
  */
 async function queueQRPrintJobs(pool, sql, opts = {}) {
-  const { orderId, tableNo: initialTableNo, isAdditional = false, isPaid = false, isCheckoutBill = false, payMode = "Yeahpay Paynow", io } = opts;
+  const { orderId, tableNo: initialTableNo, isAdditional = false, isPaid = false, isCheckoutBill = false, skipKOT = false, skipKDS = false, payMode = "Yeahpay Paynow", io } = opts;
   const STORE_ID = (process.env.STORE_ID || "STORE_001").trim();
 
   if (!orderId) {
@@ -671,8 +671,8 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
     .join(",");
 
   // ── A. KOT PRINTING ────────────────────────────────────────────────────────
-  if (!enableKOT) {
-    console.log(`[PrintHelper] ⏸️ KOT printing is DISABLED in General Settings — skipping KOT for order ${orderId}`);
+  if (skipKOT || !enableKOT) {
+    console.log(`[PrintHelper] ⏸️ KOT printing skipped (skipKOT=${skipKOT}, enableKOT=${enableKOT}) for order ${orderId}`);
   } else if (sentItems.length > 0) {
     const type = isAdditional ? "ADDITIONAL" : "NEW";
     // Group items by KitchenTypeCode
@@ -763,8 +763,8 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
   }
 
   // ── B. KDS PRINTING ────────────────────────────────────────────────────────
-  if (!enableKDS || !enableKDSPrint) {
-    console.log(`[PrintHelper] ⏸️ KDS printing is DISABLED in General Settings (enableKDS=${enableKDS}, enableKDSPrint=${enableKDSPrint}) — skipping KDS for order ${orderId}`);
+  if (skipKDS || !enableKDS || !enableKDSPrint) {
+    console.log(`[PrintHelper] ⏸️ KDS printing skipped (skipKDS=${skipKDS}, enableKDS=${enableKDS}, enableKDSPrint=${enableKDSPrint}) for order ${orderId}`);
   } else if (sentItems.length > 0) {
     const kdsJobKey = `KDS:${orderId}:${itemsFingerprint}`;
     if (!isDuplicateJob(kdsJobKey)) {

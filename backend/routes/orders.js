@@ -4534,6 +4534,8 @@ router.post("/payment-status", async (req, res) => {
             isAdditional: false,
             isPaid: Number(paymentStatus) === 1,
             isCheckoutBill: Number(paymentStatus) === 2,
+            skipKOT: Number(paymentStatus) === 2,
+            skipKDS: Number(paymentStatus) === 2,
             payMode: payMode || (Number(paymentStatus) === 2 ? "Pay at Cashier" : "Yeahpay Paynow"),
             io: ioInst,
           });

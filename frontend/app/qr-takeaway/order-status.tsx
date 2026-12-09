@@ -1474,10 +1474,8 @@ export default function CustomerOrderStatusScreen() {
                                     : "#B45309",
                               }}
                             >
-                              {item.status === "READY"
+                              {item.status === "READY" || item.status === "SERVED"
                                 ? "READY"
-                                : item.status === "SERVED"
-                                ? "SERVED"
                                 : "PREPARING"}
                             </Text>
                           </View>
