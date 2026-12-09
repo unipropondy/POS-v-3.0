@@ -665,6 +665,11 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
 
   let queuedAny = false;
 
+  const itemsFingerprint = sentItems
+    .map((i) => `${i.id || i.DishId || i.name}:${i.qty || i.Quantity || 1}`)
+    .sort()
+    .join(",");
+
   // ── A. KOT PRINTING ────────────────────────────────────────────────────────
   if (!enableKOT) {
     console.log(`[PrintHelper] ⏸️ KOT printing is DISABLED in General Settings — skipping KOT for order ${orderId}`);
@@ -685,7 +690,7 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
     });
 
     for (const [kCode, group] of Object.entries(kitchenGroups)) {
-      const kotJobKey = `KOT:${orderId}:${kCode}:${type}`;
+      const kotJobKey = `KOT:${orderId}:${kCode}:${type}:${itemsFingerprint}`;
       if (isDuplicateJob(kotJobKey)) {
         console.log(`[PrintHelper] ⏸️ Duplicate KOT print prevented for ${kotJobKey}`);
         continue;
@@ -761,7 +766,7 @@ async function queueQRPrintJobs(pool, sql, opts = {}) {
   if (!enableKDS || !enableKDSPrint) {
     console.log(`[PrintHelper] ⏸️ KDS printing is DISABLED in General Settings (enableKDS=${enableKDS}, enableKDSPrint=${enableKDSPrint}) — skipping KDS for order ${orderId}`);
   } else if (sentItems.length > 0) {
-    const kdsJobKey = `KDS:${orderId}`;
+    const kdsJobKey = `KDS:${orderId}:${itemsFingerprint}`;
     if (!isDuplicateJob(kdsJobKey)) {
       try {
         const kdsRes = await pool.request().query(`

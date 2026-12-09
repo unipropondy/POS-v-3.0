@@ -417,8 +417,8 @@ export default function CustomerOrderStatusScreen() {
     });
 
     if (allCompleted) return "Picked Up / Completed";
-    if (hasReady) return "Ready for Pickup";
     if (hasSent) return "Preparing Order";
+    if (hasReady) return "Ready for Pickup";
     return "Order Received";
   };
 
@@ -1194,7 +1194,16 @@ export default function CustomerOrderStatusScreen() {
           >
             <Ionicons name="chevron-back" size={24} color="#0F172A" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Order Status</Text>
+          <View style={{ alignItems: "center" }}>
+            <Text style={styles.headerTitle}>Order Status</Text>
+            {(orderContext?.tableNo || orderNumberDigits) ? (
+              <Text style={{ fontSize: 12, color: "#64748B", fontWeight: "600", marginTop: 2 }}>
+                {orderContext?.tableNo ? `Table ${orderContext.tableNo}` : ""}
+                {orderContext?.tableNo && orderNumberDigits ? " • " : ""}
+                {orderNumberDigits ? `Order #${orderNumberDigits}` : ""}
+              </Text>
+            ) : null}
+          </View>
           <TouchableOpacity
             style={styles.helpButton}
             onPress={() => setShowHelpModal(true)}
@@ -1441,7 +1450,39 @@ export default function CustomerOrderStatusScreen() {
                         </View>
                       )}
 
-                      <Text style={styles.dishQtyText}>x {item.qty}</Text>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 }}>
+                        <Text style={styles.dishQtyText}>x {item.qty}</Text>
+                        {item.status && (
+                          <View
+                            style={{
+                              paddingHorizontal: 7,
+                              paddingVertical: 2,
+                              borderRadius: 6,
+                              backgroundColor:
+                                item.status === "READY" || item.status === "SERVED"
+                                  ? "#DCFCE7"
+                                  : "#FEF3C7",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10,
+                                fontWeight: "700",
+                                color:
+                                  item.status === "READY" || item.status === "SERVED"
+                                    ? "#15803D"
+                                    : "#B45309",
+                              }}
+                            >
+                              {item.status === "READY"
+                                ? "READY"
+                                : item.status === "SERVED"
+                                ? "SERVED"
+                                : "PREPARING"}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
                     </View>
 
                     <Text style={styles.dishPriceText}>

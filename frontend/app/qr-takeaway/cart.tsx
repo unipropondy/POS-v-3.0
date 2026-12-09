@@ -454,6 +454,7 @@ export default function CustomerCartScreen() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tableId: assigned.tableId,
+          orderId: pendingOrderId || (orderContext as any)?.orderId || undefined,
           orderType: "TAKEAWAY",
           takeawayNo: assigned.tableNo,
           entryStatus: "q",
@@ -682,7 +683,14 @@ export default function CustomerCartScreen() {
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Ionicons name="chevron-back" size={24} color="#0F172A" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>My Cart</Text>
+        <View style={{ alignItems: "center" }}>
+          <Text style={styles.headerTitle}>My Cart</Text>
+          {orderContext?.tableNo && orderContext.tableNo !== "DRAFT" ? (
+            <Text style={{ fontSize: 12, color: "#64748B", fontWeight: "600", marginTop: 1 }}>
+              Table {orderContext.tableNo}
+            </Text>
+          ) : null}
+        </View>
         <View style={{ width: 40 }} />
       </View>
 

@@ -978,12 +978,10 @@ export default function CustomerMenuScreen() {
           <TouchableOpacity style={styles.requestButton} onPress={() => setShowProfileModal(true)}>
             <Ionicons name="person-circle-outline" size={24} color={Theme.primary} />
           </TouchableOpacity>
-          {/* Order Status Icon - ONLY visible after customer has paid */}
-          {effectiveIsPaid && (
-            <TouchableOpacity style={styles.requestButton} onPress={() => router.push("/qr-takeaway/order-status" as any)}>
-              <Ionicons name="receipt-outline" size={22} color={Theme.primary} />
-            </TouchableOpacity>
-          )}
+          {/* Order Status Icon - always visible so customer can manually open Order Status */}
+          <TouchableOpacity style={styles.requestButton} onPress={() => router.push("/qr-takeaway/order-status" as any)}>
+            <Ionicons name="receipt-outline" size={22} color={Theme.primary} />
+          </TouchableOpacity>
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
             <Ionicons name="log-out-outline" size={20} color="#EF4444" />
           </TouchableOpacity>
