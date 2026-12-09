@@ -1020,7 +1020,11 @@ export default function MenuScreen() {
 
   useEffect(() => {
     const initMenu = async () => {
-      setIsInitialLoading(true);
+      const store = useMenuStore.getState();
+      const hasCachedMenu = store.kitchens.length > 0 && store.allDishes.length > 0;
+      if (!hasCachedMenu) {
+        setIsInitialLoading(true);
+      }
       await fetchMenu();
       const currentKitchens = useMenuStore.getState().kitchens;
       const currentDishGroups = useMenuStore.getState().dishGroups;
