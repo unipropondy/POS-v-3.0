@@ -8,11 +8,23 @@ import { API_URL } from "./Config";
 const globalAny = (typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : {}) as { _globalSocket?: Socket };
 let _socket: Socket | null = globalAny._globalSocket || null;
 
+function getCurrentSocketAuth() {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const token = window.localStorage.getItem("userToken") || window.localStorage.getItem("token") || undefined;
+      const companyCode = window.localStorage.getItem("companyCode") || undefined;
+      return { token, companyCode };
+    }
+  } catch (_e) {}
+  return {};
+}
+
 function getSocket(): Socket {
   if (_socket) return _socket;
 
   _socket = io(API_URL, {
     transports: ["polling", "websocket"], // Starts with polling then upgrades to websocket
+    auth: (cb) => cb(getCurrentSocketAuth()),
     reconnectionAttempts: 20,
     reconnectionDelay: 1500,
     reconnectionDelayMax: 5000,
@@ -31,6 +43,13 @@ function getSocket(): Socket {
 
   globalAny._globalSocket = _socket;
   return _socket;
+}
+
+export function reconnectSocketSession(): void {
+  if (_socket) {
+    _socket.disconnect();
+    _socket.connect();
+  }
 }
 
 export const socket: Socket = new Proxy({} as Socket, {

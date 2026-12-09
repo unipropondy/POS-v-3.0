@@ -891,7 +891,7 @@ export const useCartStore = create<CartState>()(
           });
 
           const updatedTableOrderIds = { ...state.tableOrderIds };
-          if (sentItems.length === 0) {
+          if (sentItems.length === 0 && tableId) {
             delete updatedTableOrderIds[tableId];
           }
 

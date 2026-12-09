@@ -59,6 +59,11 @@ const http = require("http");
 const { Server } = require("socket.io");
 
 const app = express();
+app.set("trust proxy", 1); // Trust Railway's single reverse proxy hop for accurate client IP
+const { authLimiter, reportLimiter } = require("./middleware/rateLimiters");
+app.use("/api/auth/login", authLimiter);
+app.use("/api/reports", reportLimiter);
+app.use("/api/sales-report", reportLimiter);
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
   cors: {
@@ -73,47 +78,106 @@ const PORT = process.env.PORT || 3000;
 // Expose io to routes
 app.set("io", io);
 
+// Socket.io Authentication & Tenant Room Middleware
+io.use((socket, next) => {
+  const rawToken =
+    socket.handshake.auth?.token ||
+    (socket.handshake.headers?.authorization &&
+      String(socket.handshake.headers.authorization).split(" ")[1]);
+
+  if (rawToken) {
+    try {
+      const decoded = require("jsonwebtoken").verify(rawToken, process.env.JWT_SECRET);
+      const companyCode = String(decoded.companyCode || decoded.databaseName || "").trim().toUpperCase();
+      if (!companyCode) {
+        return next(new Error("Unauthorized: Missing tenant in token"));
+      }
+      socket.data.tenant = {
+        companyCode,
+        databaseName: decoded.databaseName || companyCode,
+        userId: decoded.userId || decoded.id || null,
+        role: String(decoded.role || "STAFF").toUpperCase(),
+        isPublic: false,
+      };
+      return next();
+    } catch (err) {
+      return next(new Error("Unauthorized: Invalid or expired token"));
+    }
+  }
+
+  // Public QR / Kiosk / Customer Display scoped session (never granted full staff company room)
+  const publicCompany = String(socket.handshake.auth?.companyCode || "").trim().toUpperCase();
+  if (publicCompany) {
+    socket.data.tenant = {
+      companyCode: publicCompany,
+      databaseName: null,
+      userId: null,
+      role: "PUBLIC",
+      isPublic: true,
+      tableId: socket.handshake.auth?.tableId ? String(socket.handshake.auth.tableId).trim().toLowerCase() : null,
+      orderId: socket.handshake.auth?.orderId ? String(socket.handshake.auth.orderId).trim() : null,
+      displayId: socket.handshake.auth?.displayId ? String(socket.handshake.auth.displayId).trim() : null,
+    };
+    return next();
+  }
+
+  return next(new Error("Unauthorized: Missing authentication"));
+});
+
 // Socket.io Connection
 io.on("connection", (socket) => {
-  console.log("🔌 New client connected:", socket.id);
+  const tenant = socket.data.tenant;
+  const companyRoom = tenant && !tenant.isPublic ? `company:${tenant.companyCode}` : null;
+  if (companyRoom) {
+    socket.join(companyRoom);
+  } else if (tenant?.isPublic) {
+    if (tenant.tableId) socket.join(`company:${tenant.companyCode}:table:${tenant.tableId}`);
+    if (tenant.orderId) socket.join(`company:${tenant.companyCode}:order:${tenant.orderId}`);
+    if (tenant.displayId) socket.join(`company:${tenant.companyCode}:display:${tenant.displayId}`);
+  }
+  console.log("🔌 New client connected:", socket.id, companyRoom || (tenant ? `public:${tenant.companyCode}` : ""));
 
-  // Broadcast new orders to other clients (e.g. KDS screens)
+  // Broadcast new orders to other clients in the same verified company room
   socket.on("new_order", (data) => {
+    if (!companyRoom) return;
     console.log("📦 [Server] New order event received:", data.orderId);
-    io.emit("new_order", data);
+    io.to(companyRoom).emit("new_order", data);
   });
 
-  // 🚀 INSTANT SYNC: Relay cart changes between tablets in the same table room without DB lag
+  // 🚀 INSTANT SYNC: Relay cart changes between tablets in the same tenant-scoped table room
   socket.on("join_table", ({ tableId }) => {
-    if (!tableId) return;
+    if (!tableId || !tenant?.companyCode) return;
     const cleanTableId = String(tableId).replace(/^\{|\}$/g, "").trim().toLowerCase();
-    const room = `table_${cleanTableId}`;
+    const room = `company:${tenant.companyCode}:table:${cleanTableId}`;
     socket.join(room);
     console.log(`🔌 [Server] Socket ${socket.id} joined table room: ${room}`);
   });
 
   socket.on("cart_change", (data) => {
+    if (!tenant?.companyCode) return;
     if (data.tableId) {
       const cleanTableId = String(data.tableId).replace(/^\{|\}$/g, "").trim().toLowerCase();
-      const room = `table_${cleanTableId}`;
+      const room = `company:${tenant.companyCode}:table:${cleanTableId}`;
       console.log(`🛒 [Server] Cart change relay for room ${room}`);
       socket.to(room).emit("cart_change", data);
-    } else {
+    } else if (companyRoom) {
       console.log("🛒 [Server] Cart change relay (no tableId):", data.tableId);
-      io.emit("cart_change", data);
+      io.to(companyRoom).emit("cart_change", data);
     }
   });
 
-  // Broadcast status updates (e.g. order completed, items voided)
+  // Broadcast status updates to verified company room
   socket.on("order_status_update", (data) => {
+    if (!companyRoom) return;
     console.log("🔄 [Server] Order status update received:", data.orderId);
-    io.emit("order_status_update", data);
+    io.to(companyRoom).emit("order_status_update", data);
   });
 
-  // Relay customer request (e.g. Call Waiter, Water, Spoon)
+  // Relay customer request to verified company staff room
   socket.on("customer_request", (data) => {
+    if (!tenant?.companyCode) return;
     console.log(`🛎️ [Server] Customer Request from Table ${data.tableNo}: ${data.type}`);
-    io.emit("customer_request", data);
+    io.to(`company:${tenant.companyCode}`).emit("customer_request", data);
   });
 
   // 💵 QUICK CASH SYNC: Broadcast quick-cash button amounts to all POS terminals
@@ -743,11 +807,30 @@ httpServer.listen(PORT, async () => {
   console.log("🧹 [PrintQueue Cleanup] Background watchdog started (every 60 seconds).");
 
   // 🧹 QR TAKEAWAY AUTO-EXPIRY WATCHDOG: Auto-release abandoned QR takeaway tables after 15 mins and broadcast in real-time
+  let isQrWatchdogRunning = false;
   setInterval(async () => {
+    if (isQrWatchdogRunning) return;
+    isQrWatchdogRunning = true;
     try {
-      const pool = await poolPromise;
-      if (pool && pool.connected) {
-        const expiredRes = await pool.request().query(`
+      const { getBranchDatabaseList, getPoolForDatabase } = require("./config/db");
+      const allBranches = await getBranchDatabaseList();
+      const allowlistEnv = (process.env.QR_WATCHDOG_TENANTS || "").trim();
+      const allowSet = allowlistEnv
+        ? new Set(allowlistEnv.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean))
+        : null;
+      const targetBranches = allowSet
+        ? allBranches.filter((b) => allowSet.has(String(b.branchCode || "").trim().toUpperCase()))
+        : allBranches;
+
+      const CONCURRENCY = 3;
+      for (let i = 0; i < targetBranches.length; i += CONCURRENCY) {
+        const batch = targetBranches.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          batch.map(async (branch) => {
+            try {
+              const pool = await getPoolForDatabase(branch.databaseName);
+              if (!pool || !pool.connected) return;
+              const expiredRes = await pool.request().query(`
           DECLARE @cleared TABLE (TableId UNIQUEIDENTIFIER, TableNumber NVARCHAR(50), DiningSection INT);
 
           UPDATE tm
@@ -775,29 +858,37 @@ httpServer.listen(PORT, async () => {
           SELECT TableId, TableNumber, DiningSection FROM @cleared;
         `);
 
-        if (expiredRes.recordset && expiredRes.recordset.length > 0) {
-          console.log(`🧹 [QR Watchdog] Auto-released ${expiredRes.recordset.length} expired QR takeaway table(s):`, expiredRes.recordset.map(r => r.TableNumber).join(", "));
-          expiredRes.recordset.forEach(tbl => {
-            const cleanTid = String(tbl.TableId).replace(/^\{|\}$/g, "").trim().toLowerCase();
-            io.emit("table_status_updated", {
-              tableId: cleanTid,
-              tableNo: tbl.TableNumber,
-              section: "TAKEAWAY",
-              status: 0,
-              orderId: "EMPTY",
-              totalAmount: 0,
-              startTime: 0,
-              entryStatus: null,
-              paymentStatus: 0,
-              customerName: null,
-              pax: null,
-            });
-          });
-          io.emit("tables_updated");
-        }
+              if (expiredRes.recordset && expiredRes.recordset.length > 0) {
+                const companyRoom = `company:${String(branch.branchCode || "").trim().toUpperCase()}`;
+                console.log(`🧹 [QR Watchdog] (${branch.branchCode}) Auto-released ${expiredRes.recordset.length} expired QR takeaway table(s):`, expiredRes.recordset.map((r) => r.TableNumber).join(", "));
+                expiredRes.recordset.forEach((tbl) => {
+                  const cleanTid = String(tbl.TableId).replace(/^\{|\}$/g, "").trim().toLowerCase();
+                  io.to(companyRoom).emit("table_status_updated", {
+                    tableId: cleanTid,
+                    tableNo: tbl.TableNumber,
+                    section: "TAKEAWAY",
+                    status: 0,
+                    orderId: "EMPTY",
+                    totalAmount: 0,
+                    startTime: 0,
+                    entryStatus: null,
+                    paymentStatus: 0,
+                    customerName: null,
+                    pax: null,
+                  });
+                });
+                io.to(companyRoom).emit("tables_updated");
+              }
+            } catch (tenantErr) {
+              console.warn(`⚠️ [QR Watchdog] Error for tenant ${branch.branchCode}:`, tenantErr.message);
+            }
+          })
+        );
       }
     } catch (err) {
       console.error("❌ [QR Watchdog] Error auto-releasing expired tables:", err.message);
+    } finally {
+      isQrWatchdogRunning = false;
     }
   }, 15 * 1000); // Check every 15 seconds
   console.log("🧹 [QR Watchdog] Background auto-expiry watchdog started (every 15 seconds).");

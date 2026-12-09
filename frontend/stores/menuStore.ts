@@ -44,6 +44,7 @@ function getTenantHeaders(): Record<string, string> {
 
 let inflightMenuPromise: Promise<void> | null = null;
 const inflightGroupPromises = new Map<string, Promise<any[]>>();
+let menuCacheEpoch = 0;
 
 export const useMenuStore = create<MenuState>((set, get) => ({
   kitchens: [],
@@ -77,6 +78,7 @@ export const useMenuStore = create<MenuState>((set, get) => ({
       return inflightMenuPromise;
     }
 
+    const requestEpoch = menuCacheEpoch;
     set({ isLoading: true });
     inflightMenuPromise = (async () => {
       try {
@@ -98,6 +100,10 @@ export const useMenuStore = create<MenuState>((set, get) => ({
         );
 
         const allDishesRaw = Array.isArray(dData) ? dData : [];
+        if (requestEpoch !== menuCacheEpoch) {
+          console.log("⚠️ [MenuStore] Discarding stale fetchMenu response after company switch/logout");
+          return;
+        }
         const allDishesData = Array.from(
           new Map(allDishesRaw.map((d: any) => [d.DishId || d.id, d])).values()
         );
@@ -212,6 +218,7 @@ export const useMenuStore = create<MenuState>((set, get) => ({
   },
 
   clearCache: () => {
+    menuCacheEpoch += 1;
     inflightMenuPromise = null;
     inflightGroupPromises.clear();
     set({

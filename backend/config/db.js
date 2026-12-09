@@ -19,6 +19,15 @@ const { AsyncLocalStorage } = require("async_hooks");
 const tenancyContext = new AsyncLocalStorage();
 
 const defaultPosDatabase = stagingCfg.dbName;
+const DB_POOL_MAX = Math.max(1, parseInt(process.env.DB_POOL_MAX || "50", 10) || 50);
+const DB_POOL_IDLE_EVICT_MS = Math.max(
+  1000,
+  parseInt(process.env.DB_POOL_IDLE_EVICT_MS || String(45 * 60 * 1000), 10) || 45 * 60 * 1000
+);
+const DB_POOL_CLEANUP_INTERVAL_MS = Math.max(
+  1000,
+  parseInt(process.env.DB_POOL_CLEANUP_INTERVAL_MS || String(5 * 60 * 1000), 10) || 5 * 60 * 1000
+);
 
 const dbConfig = {
   user: process.env.DB_USER,
@@ -38,7 +47,7 @@ const dbConfig = {
   connectionTimeout: 30000,
   requestTimeout: 30000,
   pool: {
-    max: 50,
+    max: DB_POOL_MAX,
     min: 0,
     idleTimeoutMillis: 30000 // 30s recycle for idle pool connections
   }
@@ -53,7 +62,12 @@ console.log(`   User: ${dbConfig.user || "NOT SET"}`);
 console.log(`   Connection Timeout: ${dbConfig.connectionTimeout}ms`);
 
 let defaultPoolInstance = null;
-const pools = new Map(); // key: UPPERCASE dbName -> { pool, connectingPromise }
+const pools = new Map(); // key: UPPERCASE dbName -> { pool, connectingPromise, evictingPromise, lastUsedAt, createdAt }
+const poolMetrics = {
+  poolCreations: 0,
+  poolEvictions: 0,
+  connectionFailures: 0,
+};
 
 async function ensureEssentialSchema(pool, targetDatabase) {
   if (!isRuntimeDdlAllowed()) {
@@ -122,6 +136,7 @@ async function createDatabasePool(targetDatabase, retries = 3, delay = 2000) {
       await ensureEssentialSchema(pool, cleanDb);
       return pool;
     } catch (err) {
+      poolMetrics.connectionFailures += 1;
       console.error(`❌ [Database Connection Attempt ${i + 1} Failed for "${cleanDb}"]:`, err.message);
       if (i < retries - 1) {
         await new Promise((resolve) => setTimeout(resolve, delay));
@@ -142,12 +157,21 @@ async function getPoolForDatabase(databaseName) {
 
   const existing = pools.get(key);
   if (existing) {
-    if (existing.pool && existing.pool.connected) {
-      return existing.pool;
-    }
-    if (existing.connectingPromise) {
+    if (existing.evictingPromise) {
       try {
-        return await existing.connectingPromise;
+        await existing.evictingPromise;
+      } catch (_e) {
+        // Ignore eviction errors; proceed to recreate pool
+      }
+    } else if (existing.pool && existing.pool.connected) {
+      existing.lastUsedAt = Date.now();
+      return existing.pool;
+    } else if (existing.connectingPromise) {
+      try {
+        const connectedPool = await existing.connectingPromise;
+        const refreshed = pools.get(key);
+        if (refreshed) refreshed.lastUsedAt = Date.now();
+        return connectedPool;
       } catch (err) {
         pools.delete(key);
       }
@@ -156,7 +180,15 @@ async function getPoolForDatabase(databaseName) {
 
   const connectingPromise = createDatabasePool(dbName)
     .then((pool) => {
-      pools.set(key, { pool, connectingPromise: null });
+      const now = Date.now();
+      poolMetrics.poolCreations += 1;
+      pools.set(key, {
+        pool,
+        connectingPromise: null,
+        evictingPromise: null,
+        lastUsedAt: now,
+        createdAt: now,
+      });
       if (key === dbConfig.database.toUpperCase()) {
         defaultPoolInstance = pool;
       }
@@ -167,7 +199,13 @@ async function getPoolForDatabase(databaseName) {
       throw err;
     });
 
-  pools.set(key, { pool: null, connectingPromise });
+  pools.set(key, {
+    pool: null,
+    connectingPromise,
+    evictingPromise: null,
+    lastUsedAt: Date.now(),
+    createdAt: Date.now(),
+  });
   return await connectingPromise;
 }
 
@@ -277,7 +315,11 @@ function getPool(databaseName) {
   if (databaseName) {
     const key = String(databaseName).trim().toUpperCase();
     const entry = pools.get(key);
-    return entry?.pool && entry.pool.connected ? entry.pool : null;
+    if (entry?.pool && entry.pool.connected && !entry.evictingPromise) {
+      entry.lastUsedAt = Date.now();
+      return entry.pool;
+    }
+    return null;
   }
   const store = tenancyContext.getStore();
   if (store && store.pool && store.pool.connected) {
@@ -296,6 +338,114 @@ function getAllActivePools() {
   return active;
 }
 
+function isProtectedPoolKey(key) {
+  const defaultKey = String(dbConfig.database || "").trim().toUpperCase();
+  return key === defaultKey || key === "UNIPRO";
+}
+
+function getTarnStats(pool) {
+  const tarn = pool?.pool;
+  if (!tarn) {
+    return { borrowed: 0, available: 0, pendingAcquires: 0, pendingCreates: 0 };
+  }
+  return {
+    borrowed: typeof tarn.numUsed === "function" ? tarn.numUsed() : 0,
+    available: typeof tarn.numFree === "function" ? tarn.numFree() : 0,
+    pendingAcquires: typeof tarn.numPendingAcquires === "function" ? tarn.numPendingAcquires() : 0,
+    pendingCreates: typeof tarn.numPendingCreates === "function" ? tarn.numPendingCreates() : 0,
+  };
+}
+
+let isEvictingRun = false;
+
+async function evictIdlePools(idleTtlMs = DB_POOL_IDLE_EVICT_MS) {
+  if (isEvictingRun) return 0;
+  isEvictingRun = true;
+  let evictedCount = 0;
+  try {
+    const now = Date.now();
+    for (const [key, entry] of pools.entries()) {
+      if (isProtectedPoolKey(key)) continue;
+      if (!entry || !entry.pool || entry.connectingPromise || entry.evictingPromise) continue;
+      if (now - (entry.lastUsedAt || 0) < idleTtlMs) continue;
+
+      const stats = getTarnStats(entry.pool);
+      if (stats.borrowed > 0 || stats.pendingAcquires > 0 || stats.pendingCreates > 0) {
+        continue;
+      }
+
+      const evictingPromise = (async () => {
+        try {
+          if (typeof entry.pool.close === "function") {
+            await entry.pool.close();
+          }
+        } catch (err) {
+          console.warn(`⚠️ [Database] Error closing idle pool "${key}":`, err.message);
+        } finally {
+          pools.delete(key);
+        }
+      })();
+
+      entry.evictingPromise = evictingPromise;
+      await evictingPromise;
+      poolMetrics.poolEvictions += 1;
+      evictedCount += 1;
+    }
+  } finally {
+    isEvictingRun = false;
+  }
+  return evictedCount;
+}
+
+function getPoolMetrics() {
+  let activePools = 0;
+  let idlePools = 0;
+  let totalBorrowedConnections = 0;
+  let totalAvailableConnections = 0;
+  let totalPendingAcquires = 0;
+
+  for (const [, entry] of pools.entries()) {
+    if (!entry?.pool || !entry.pool.connected || entry.evictingPromise) continue;
+    const stats = getTarnStats(entry.pool);
+    totalBorrowedConnections += stats.borrowed;
+    totalAvailableConnections += stats.available;
+    totalPendingAcquires += stats.pendingAcquires;
+    if (stats.borrowed > 0 || stats.pendingAcquires > 0) {
+      activePools += 1;
+    } else {
+      idlePools += 1;
+    }
+  }
+
+  const mem = process.memoryUsage();
+  return {
+    totalCachedPools: pools.size,
+    activePools,
+    idlePools,
+    totalBorrowedConnections,
+    totalAvailableConnections,
+    totalPendingAcquires,
+    poolCreations: poolMetrics.poolCreations,
+    poolEvictions: poolMetrics.poolEvictions,
+    connectionFailures: poolMetrics.connectionFailures,
+    memoryRssMb: Math.round((mem.rss / 1024 / 1024) * 100) / 100,
+    memoryHeapUsedMb: Math.round((mem.heapUsed / 1024 / 1024) * 100) / 100,
+  };
+}
+
+const poolCleanupTimer = setInterval(() => {
+  evictIdlePools().catch((err) => {
+    console.warn("⚠️ [Database] Idle pool cleanup error:", err.message);
+  });
+}, DB_POOL_CLEANUP_INTERVAL_MS);
+if (typeof poolCleanupTimer.unref === "function") {
+  poolCleanupTimer.unref();
+}
+
+function stopPoolCleanupTimer() {
+  clearInterval(poolCleanupTimer);
+}
+
 module.exports = {
   sql,
   poolPromise,
@@ -308,4 +458,7 @@ module.exports = {
   invalidateBranchDatabaseCache,
   tenancyContext,
   defaultPoolPromise,
+  evictIdlePools,
+  getPoolMetrics,
+  stopPoolCleanupTimer,
 };

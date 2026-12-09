@@ -204,6 +204,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           const { useMenuStore } = require("./menuStore");
           useMenuStore.getState().clearCache();
+          try { require("../constants/socket").reconnectSocketSession(); } catch (_e) {}
         } catch (e) {}
 
         try {
@@ -300,6 +301,7 @@ export const useAuthStore = create<AuthState>()(
         try {
           const { useMenuStore } = require("./menuStore");
           useMenuStore.getState().clearCache();
+          try { require("../constants/socket").reconnectSocketSession(); } catch (_e) {}
         } catch (e) {}
 
         try {

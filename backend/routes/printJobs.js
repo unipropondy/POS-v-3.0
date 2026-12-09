@@ -3,22 +3,57 @@ const router = express.Router();
 const { getPool, sql } = require('../config/db');
 const { getPrinterMode } = require('../utils/stagingGuard');
 
-// Middleware to authenticate the print bridge requests
+// Middleware to authenticate the print bridge requests (tenant-bound + store-bound)
+function getBridgeTokenMap() {
+  const raw = (process.env.BRIDGE_TOKENS_JSON || "").trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
 const authenticateBridge = async (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
-  const storeId = req.headers['x-store-id'] || req.query.storeId || req.body.storeId;
+  const requestedStoreId = req.headers['x-store-id'] || req.query.storeId || req.body?.storeId;
+  const requestedCompany = req.headers['x-company-code'] || req.query.companyCode || req.body?.companyCode;
+
+  if (!token) {
+    return res.status(401).json({ success: false, error: 'Unauthorized: Missing Bridge Token' });
+  }
+
+  const tokenMap = getBridgeTokenMap();
+  if (tokenMap) {
+    const binding = tokenMap[token];
+    if (!binding || !binding.companyCode || !binding.storeId) {
+      return res.status(401).json({ success: false, error: 'Unauthorized: Invalid Bridge Token' });
+    }
+    const boundCompany = String(binding.companyCode).trim().toUpperCase();
+    const boundStore = String(binding.storeId).trim();
+    if (requestedCompany && String(requestedCompany).trim().toUpperCase() !== boundCompany) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Company mismatch for Bridge Token' });
+    }
+    if (requestedStoreId && String(requestedStoreId).trim() !== boundStore) {
+      return res.status(403).json({ success: false, error: 'Forbidden: StoreId mismatch for Bridge Token' });
+    }
+    req.companyCode = boundCompany;
+    req.storeId = boundStore;
+    return next();
+  }
 
   const expectedToken = (process.env.BRIDGE_TOKEN || 'unipro-pos-bridge-token-2026').trim();
-  if (!token || token !== expectedToken) {
+  if (token !== expectedToken) {
     return res.status(401).json({ success: false, error: 'Unauthorized: Invalid Bridge Token' });
   }
 
-  if (!storeId) {
+  if (!requestedStoreId) {
     return res.status(400).json({ success: false, error: 'Bad Request: Missing Store ID' });
   }
 
-  req.storeId = storeId;
+  req.storeId = String(requestedStoreId).trim();
   next();
 };
 
@@ -27,8 +62,13 @@ router.post('/auth', authenticateBridge, (req, res) => {
   res.json({ success: true, message: 'Authenticated successfully', storeId: req.storeId });
 });
 
-let lastBridgeActivity = 0;
-let lastBridgeIp = '';
+const lastBridgeActivityByTenant = new Map();
+
+function getBridgeTenantKey(req) {
+  const tenant = req.companyCode || req.databaseName || "DEFAULT";
+  const store = req.storeId || req.headers["x-store-id"] || req.query.storeId || "STORE_001";
+  return `${String(tenant).trim().toUpperCase()}::${String(store).trim().toUpperCase()}`;
+}
 
 const normalizeIp = (ip) => {
   if (!ip) return '';
@@ -50,19 +90,20 @@ router.get('/bridge-status', async (req, res) => {
       const isOnline = result.recordset[0].SecondsSinceHeartbeat < 8; // 8 seconds threshold
       return res.json({ success: true, online: isOnline });
     }
-    const isOnline = (Date.now() - lastBridgeActivity) < 8000;
+    const lastActivity = lastBridgeActivityByTenant.get(getBridgeTenantKey(req)) || 0;
+    const isOnline = (Date.now() - lastActivity) < 8000;
     res.json({ success: true, online: isOnline });
   } catch (err) {
     console.error('Error checking print bridge status:', err);
-    const isOnline = (Date.now() - lastBridgeActivity) < 8000;
+    const lastActivity = lastBridgeActivityByTenant.get(getBridgeTenantKey(req)) || 0;
+    const isOnline = (Date.now() - lastActivity) < 8000;
     res.json({ success: true, online: isOnline });
   }
 });
 
 // 2. GET /api/print-jobs/pending - Fetch pending jobs for the store
 router.get('/pending', authenticateBridge, async (req, res) => {
-  lastBridgeActivity = Date.now();
-  lastBridgeIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+  lastBridgeActivityByTenant.set(getBridgeTenantKey(req), Date.now());
   const pool = getPool();
 
   // Persist heartbeat in DB to support multi-instance servers/restarts
@@ -136,10 +177,11 @@ router.post('/:jobId/complete', authenticateBridge, async (req, res) => {
     
     await pool.request()
       .input('JobId', sql.UniqueIdentifier, jobId)
+      .input('StoreId', sql.NVarChar(50), req.storeId)
       .query(`
         UPDATE PrintJobQueue
         SET Status = 'COMPLETED', CompletedOn = GETDATE(), ErrorMessage = NULL
-        WHERE JobId = @JobId
+        WHERE JobId = @JobId AND StoreId = @StoreId
       `);
 
     console.log(`[PrintQueue] Print successful: JobId=${jobId}`);
