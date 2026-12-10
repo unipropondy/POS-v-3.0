@@ -23,7 +23,7 @@ function getSocket(): Socket {
   if (_socket) return _socket;
 
   _socket = io(API_URL, {
-    transports: ["polling", "websocket"], // Starts with polling then upgrades to websocket
+    transports: ["websocket", "polling"], // Connect directly via WebSocket first; fall back to polling only if needed
     auth: (cb) => cb(getCurrentSocketAuth()),
     reconnectionAttempts: 20,
     reconnectionDelay: 1500,

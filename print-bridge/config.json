@@ -1,15 +1,15 @@
 {
-  "appEnv": "staging",
-  "printerMode": "sink",
-  "storeId": "STAGING_SINK_STORE",
-  "bridgeToken": "replace-with-staging-bridge-token",
+  "appEnv": "production",
+  "printerMode": "live",
+  "storeId": "STORE_001",
+  "bridgeToken": "63fbc83b17f7d3005361d6967ef286530903a98d966606ee",
   "pollIntervalMs": 1000,
   "port": 3050,
   "backends": [
     {
-      "name": "Staging POS",
-      "url": "http://localhost:3000",
-      "enabled": false
+      "name": "POS Test Railway",
+      "url": "https://pos-v-30-production.up.railway.app",
+      "enabled": true
     }
   ],
   "customerDisplay": {
