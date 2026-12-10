@@ -819,6 +819,33 @@ router.post("/login", async (req, res) => {
         );
       }
 
+      if (sameDeviceSessions.length > 0 && !isForceTakeover) {
+        const oldestSameSec = Math.max(...sameDeviceSessions.map((s) => s.AgeSec || 0), 0);
+        const remainingMinutes = Math.min(
+          5,
+          Math.max(1, Math.ceil((SESSION_TIMEOUT_SECONDS - oldestSameSec) / 60))
+        );
+        console.log(
+          `[AUTH] Same-device login prompt: User "${user.UserName}" already active on this device (${sameDeviceSessions.length} session) in DB "${targetDb}".`
+        );
+        return res.status(409).json({
+          success: false,
+          isLocked: true,
+          canTakeover: true,
+          isSameDevice: true,
+          allowedLogins: limit,
+          activeCount: sameDeviceSessions.length,
+          remainingMinutes,
+          activeDevices: sameDeviceSessions.map((s) => ({
+            sessionId: s.SessionId,
+            deviceName: s.DeviceName || "This Device",
+            ipAddress: s.IpAddress || "",
+            lastActiveSecondsAgo: s.AgeSec || 0,
+          })),
+          message: `User '${user.UserName}' is already signed in on this device/browser. Click Take Over to continue here (the other active session will be signed out).`,
+        });
+      }
+
       // Clean up any previous session row belonging to this exact same deviceId so 1 device = 1 slot
       for (const sameSess of sameDeviceSessions) {
         await pool
@@ -826,6 +853,11 @@ router.post("/login", async (req, res) => {
           .input("SessionId", sql.VarChar(100), String(sameSess.SessionId))
           .query(`DELETE FROM [dbo].[UserSessions] WHERE SessionId = @SessionId`);
         markSessionRevoked(targetDb, sameSess.SessionId);
+        emitSessionRevoked(
+          io,
+          sameSess.SessionId,
+          `Signed out because '${user.UserName}' took over on ${cleanDeviceName}.`
+        );
       }
 
       // Insert the newly active session

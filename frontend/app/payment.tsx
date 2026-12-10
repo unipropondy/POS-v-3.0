@@ -447,71 +447,6 @@ export default function PaymentScreen() {
     }
   }, [terminalSession, cacheKey, isFocused]);
 
-  // Recover an initiating tab's interrupted YeahPay payment after page refresh/disconnect without re-charging
-  useEffect(() => {
-    if (!isFocused || !cacheKey) return;
-    if (ongoingPayments[cacheKey]?.isInitiator) return;
-    const pending = loadPendingYeahPay(cacheKey);
-    if (!pending?.bizOrderId) return;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        setProcessing(true);
-        setPaymentStatus("processing");
-        setPaymentMessage("Recovering terminal payment status...");
-        const res = await fetch(`${API_URL}/api/yeahpay/query`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(useAuthStore.getState().token ? { Authorization: `Bearer ${useAuthStore.getState().token}` } : {}),
-          },
-          body: JSON.stringify({
-            bizOrderId: pending.bizOrderId,
-            tableId: pending.tableId || context?.tableId || "",
-            orderId: pending.orderId || displayOrderId || "",
-            amount: pending.amount || total,
-            method: pending.method || method,
-          }),
-        });
-        const data = await res.json();
-        if (cancelled) return;
-        if (data.success || data.code === 0) {
-          ongoingPayments[cacheKey] = {
-            status: "success",
-            message: `✅ ${currencySymbol}${Number(pending.amount || total).toFixed(2)} paid successfully`,
-            method: pending.method || method,
-            total: Number(pending.amount || total),
-            isInitiator: true,
-            bizOrderId: pending.bizOrderId,
-            paymentIdentity: pending.bizOrderId,
-            referenceNo: data.referenceNo || "",
-            orderId: pending.orderId || displayOrderId || "",
-            promise: Promise.resolve(data),
-          };
-          handleTerminalPaymentSuccess(
-            pending.method || method,
-            Number(pending.amount || total),
-            ongoingPayments[cacheKey].message
-          );
-        } else if (!data.pending) {
-          clearPendingYeahPay(cacheKey);
-          setProcessing(false);
-          setPaymentStatus("idle");
-          setPaymentMessage("");
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setProcessing(false);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isFocused, cacheKey]);
-
   // Passive tabs: clear local state and leave /payment ONLY after confirmed DB settlement (order_closed / table EMPTY)
   useEffect(() => {
     const targetTableId = context?.tableId ? String(context.tableId).replace(/^\{|\}$/g, "").trim().toLowerCase() : "";
@@ -818,6 +753,74 @@ export default function PaymentScreen() {
 
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [loadingMethods, setLoadingMethods] = useState(true);
+
+  // Recover an initiating tab's interrupted YeahPay payment after page refresh/disconnect without re-charging
+  useEffect(() => {
+    if (!isFocused || !cacheKey || paymentMethods.length === 0) return;
+    if (ongoingPayments[cacheKey]?.isInitiator) return;
+    const pending = loadPendingYeahPay(cacheKey);
+    if (!pending?.bizOrderId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (pending.method) {
+          setMethod(pending.method);
+        }
+        setProcessing(true);
+        setPaymentStatus("processing");
+        setPaymentMessage("Recovering terminal payment status...");
+        const res = await fetch(`${API_URL}/api/yeahpay/query`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(useAuthStore.getState().token ? { Authorization: `Bearer ${useAuthStore.getState().token}` } : {}),
+          },
+          body: JSON.stringify({
+            bizOrderId: pending.bizOrderId,
+            tableId: pending.tableId || context?.tableId || "",
+            orderId: pending.orderId || displayOrderId || "",
+            amount: pending.amount || total,
+            method: pending.method || method,
+          }),
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        if (data.success || data.code === 0) {
+          ongoingPayments[cacheKey] = {
+            status: "success",
+            message: `✅ ${currencySymbol}${Number(pending.amount || total).toFixed(2)} paid successfully`,
+            method: pending.method || method,
+            total: Number(pending.amount || total),
+            isInitiator: true,
+            bizOrderId: pending.bizOrderId,
+            paymentIdentity: pending.bizOrderId,
+            referenceNo: data.referenceNo || "",
+            orderId: pending.orderId || displayOrderId || "",
+            promise: Promise.resolve(data),
+          };
+          handleTerminalPaymentSuccess(
+            pending.method || method,
+            Number(pending.amount || total),
+            ongoingPayments[cacheKey].message
+          );
+        } else if (!data.pending) {
+          clearPendingYeahPay(cacheKey);
+          setProcessing(false);
+          setPaymentStatus("idle");
+          setPaymentMessage("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setProcessing(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isFocused, cacheKey, paymentMethods.length]);
   const [selectedDetail, setSelectedDetail] = useState<PaymentMethod | null>(
     null,
   );
@@ -1913,7 +1916,12 @@ export default function PaymentScreen() {
       const effectiveFocAmount = 0;
       const effectiveDiscountAmount = discountAmount + payItemDiscount;
 
-      const selectedMode = paymentMethods.find(x => x.payMode.toUpperCase().trim() === method.toUpperCase().trim());
+      const effectiveMethod = (
+        (ongoingPayments[cacheKey] as any)?.method ||
+        loadPendingYeahPay(cacheKey)?.method ||
+        method
+      );
+      const selectedMode = paymentMethods.find(x => x.payMode.toUpperCase().trim() === effectiveMethod.toUpperCase().trim());
       const payModeId = selectedMode ? selectedMode.position || 1 : 1;
 
       const focMode = paymentMethods.find(x => x.payMode.toUpperCase().trim() === "FOC");
@@ -1958,7 +1966,7 @@ export default function PaymentScreen() {
             });
           }
           // YeahPay: terminal was already called directly, mark as pre-processed
-          const _mNorm = method.trim().toUpperCase();
+          const _mNorm = effectiveMethod.trim().toUpperCase();
           const _isYeahPayFinal =
             _mNorm === "YEAHPAY PAYNOW" ||
             _mNorm === "YEAHPAY CARD" ||
@@ -1967,7 +1975,7 @@ export default function PaymentScreen() {
             _mNorm === "YEAHPAY ALIPAY";
           finalPayments.push({
             payModeId,
-            payMode: method,
+            payMode: effectiveMethod,
             amount: total,
             referenceNo: (ongoingPayments[cacheKey] as any)?.referenceNo || "",
             bizOrderId: (ongoingPayments[cacheKey] as any)?.bizOrderId || loadPendingYeahPay(cacheKey)?.bizOrderId || "",
@@ -2070,7 +2078,7 @@ export default function PaymentScreen() {
               : paidNum
             ).toFixed(2),
             change: (payments && payments.length > 0 ? 0 : change).toFixed(2),
-            method: payments && payments.length > 0 ? "SPLIT" : method.trim(),
+            method: payments && payments.length > 0 ? "SPLIT" : effectiveMethod.trim(),
             payments: payments ? JSON.stringify(payments) : "[]",
             orderId: result.billNo || result.orderId || displayOrderId || "",
             tableNo: context?.tableNo ?? "",
