@@ -4,6 +4,11 @@ const express = require('express');
 const router = express.Router();
 const YeahPayService = require('../services/yeahpay.service');  // ✅ Class
 const { poolPromise, sql } = require('../config/db');
+const {
+    getTenantDb,
+    recordYeahPayCharge,
+    lookupYeahPayCharge,
+} = require('../utils/yeahpayChargeStore');
 
 const FIXED_APP_ID = process.env.APP_ID || 'bin38m42efz4ta6f';
 
@@ -57,7 +62,7 @@ async function resolveTerminalConfig(modeOrIsCard) {
 // ✅ CREATE INSTANCE with config
 const yeahpayService = new YeahPayService();
 
-function broadcastTerminalStatus(io, tableId, amount, isCard, result, isSplit, splitRowId) {
+function broadcastTerminalStatus(io, tableId, amount, isCard, result, isSplit, splitRowId, orderId) {
     if (!io) return;
     const targetTableId = tableId || "COUNTER";
     
@@ -92,203 +97,159 @@ function broadcastTerminalStatus(io, tableId, amount, isCard, result, isSplit, s
             method: resolvedMethod,
             total: parseFloat(amount) || 0,
             isSplit: !!isSplit,
-            splitRowId
+            splitRowId,
+            bizOrderId: result.bizOrderId || result.paymentIdentity || null,
+            paymentIdentity: result.bizOrderId || result.paymentIdentity || null,
+            referenceNo: result.referenceNo || null,
+            orderId: orderId || null,
         }
     });
 }
 
-// YeahPay PayNow Payment
-router.post('/paynow-payment', async (req, res) => {
+async function handleYeahPayCharge({ req, res, modeLabel, configKey, invokeFn }) {
+    let { amount, deviceSn, salt, tableId, isSplit, splitRowId, bizOrderId, orderId } = req.body;
     try {
-        let { amount, deviceSn, salt, tableId, isSplit, splitRowId } = req.body;
-        
-        if (!deviceSn) {
-            const config = await resolveTerminalConfig(false);
-            deviceSn = config.deviceSn;
-            salt = config.salt;
+        const pool = await poolPromise;
+        const tenantDb = getTenantDb(req);
+
+        // Recovery: if this bizOrderId was already charged, return recorded charge without re-charging terminal
+        if (bizOrderId) {
+            const existingCharge = await lookupYeahPayCharge({ pool, tenantDb, bizOrderId }).catch(() => null);
+            if (existingCharge && existingCharge.status === 'CHARGED') {
+                const recovered = {
+                    success: true,
+                    code: 0,
+                    msg: 'Recovered existing terminal charge',
+                    bizOrderId: existingCharge.bizOrderId,
+                    paymentIdentity: existingCharge.bizOrderId,
+                    referenceNo: existingCharge.referenceNo || null,
+                    recovered: true,
+                };
+                broadcastTerminalStatus(req.io, tableId, amount, modeLabel, recovered, isSplit, splitRowId, orderId || existingCharge.orderId);
+                return res.json(recovered);
+            }
         }
 
-        console.log('📱 YeahPay PayNow:', { amount, deviceSn, salt: salt ? 'Yes' : 'No', tableId });
-        
-        if (!deviceSn) {
-            return res.status(400).json({ 
-                success: false, 
-                code: -1, 
-                msg: 'DeviceSN is not configured in Paymode table' 
-            });
-        }
-        
-        // ✅ Call method on INSTANCE
-        const result = await yeahpayService.processPayNowPayment({
-            amount, 
-            deviceSn, 
-            salt, 
-            appId: FIXED_APP_ID
-        });
-        
-        console.log('📤 YeahPay Result:', result);
-        
-        // Broadcast the status via socket
-        broadcastTerminalStatus(req.io, tableId, amount, false, result, isSplit, splitRowId);
-        
-        res.json(result);
-        
-    } catch (error) {
-        console.error('❌ YeahPay Error:', error);
-        
-        const failResult = { success: false, code: -1, msg: error.message };
-        broadcastTerminalStatus(req.io, req.body.tableId, req.body.amount, false, failResult, req.body.isSplit, req.body.splitRowId);
-        
-        res.status(500).json(failResult);
-    }
-});
-
-// YeahPay Card Payment
-router.post('/card-payment', async (req, res) => {
-    try {
-        let { amount, deviceSn, salt, tableId, isSplit, splitRowId } = req.body;
-        
-        if (!deviceSn) {
-            const config = await resolveTerminalConfig(true);
-            deviceSn = config.deviceSn;
-            salt = config.salt;
+        if (!deviceSn || !salt) {
+            const cfg = await resolveTerminalConfig(configKey);
+            deviceSn = deviceSn || cfg.deviceSn;
+            salt = salt || cfg.salt;
         }
 
-        console.log('💳 YeahPay Card:', { amount, deviceSn, tableId });
-        
         if (!deviceSn) {
-            return res.status(400).json({ 
-                success: false, 
-                code: -1, 
-                msg: 'DeviceSN is not configured in Paymode table' 
-            });
-        }
-        
-        // ✅ Call method on INSTANCE
-        const result = await yeahpayService.processCardPayment({
-            amount, 
-            deviceSn, 
-            salt, 
-            appId: FIXED_APP_ID
-        });
-        
-        // Broadcast the status via socket
-        broadcastTerminalStatus(req.io, tableId, amount, true, result, isSplit, splitRowId);
-        
-        res.json(result);
-    } catch (error) {
-        const failResult = { success: false, code: -1, msg: error.message };
-        broadcastTerminalStatus(req.io, req.body.tableId, req.body.amount, true, failResult, req.body.isSplit, req.body.splitRowId);
-        
-        res.status(500).json(failResult);
-    }
-});
-
-// Generic Kiosk /pay endpoint alias mapping to paynow or card
-router.post('/pay', async (req, res) => {
-    try {
-        const { amount, action, payWay, tableId, bizOrderId } = req.body;
-        const isCard = payWay === "CARD" || (action && action.includes("CARD"));
-        
-        let config = await resolveTerminalConfig(isCard);
-        if (!config.deviceSn) {
             return res.status(400).json({
                 success: false,
                 code: -1,
-                msg: "DeviceSN not found in Paymode configuration"
+                msg: 'DeviceSN is not configured in Paymode table'
             });
         }
 
-        let result;
-        if (isCard) {
-            result = await yeahpayService.processCardPayment({
-                amount,
-                deviceSn: config.deviceSn,
-                salt: config.salt,
-                appId: FIXED_APP_ID,
-                bizOrderId
-            });
-        } else {
-            result = await yeahpayService.processPayNowPayment({
-                amount,
-                deviceSn: config.deviceSn,
-                salt: config.salt,
-                appId: FIXED_APP_ID,
-                bizOrderId
-            });
+        const result = await invokeFn({ amount, deviceSn, salt, appId: FIXED_APP_ID, bizOrderId });
+        const paymentIdentity = result.bizOrderId || bizOrderId || null;
+
+        if ((result.success || result.code === 0) && paymentIdentity) {
+            try {
+                await recordYeahPayCharge({
+                    pool,
+                    tenantDb,
+                    bizOrderId: paymentIdentity,
+                    referenceNo: result.referenceNo || null,
+                    amount,
+                    deviceSn,
+                    tableId,
+                    orderId,
+                    method: modeLabel,
+                    status: 'CHARGED',
+                });
+            } catch (recErr) {
+                console.warn('⚠️ [YeahPay] Failed to persist terminal charge record:', recErr.message);
+            }
         }
 
-        broadcastTerminalStatus(req.io, tableId, amount, isCard, result, false, null);
-        res.json(result);
+        const enrichedResult = {
+            ...result,
+            bizOrderId: paymentIdentity,
+            paymentIdentity,
+        };
+
+        broadcastTerminalStatus(req.io, tableId, amount, modeLabel, enrichedResult, isSplit, splitRowId, orderId);
+        return res.json(enrichedResult);
     } catch (error) {
-        console.error("❌ YeahPay /pay Error:", error);
-        res.status(500).json({ success: false, code: -1, msg: error.message });
+        const failResult = { success: false, code: -1, msg: error.message };
+        broadcastTerminalStatus(req.io, tableId, amount, modeLabel, failResult, isSplit, splitRowId, orderId);
+        return res.status(500).json(failResult);
     }
+}
+
+// YeahPay PayNow Payment
+router.post('/paynow-payment', (req, res) =>
+    handleYeahPayCharge({
+        req,
+        res,
+        modeLabel: 'YEAHPAY PAYNOW',
+        configKey: false,
+        invokeFn: (opts) => yeahpayService.processPayNowPayment(opts),
+    })
+);
+
+// YeahPay Card Payment
+router.post('/card-payment', (req, res) =>
+    handleYeahPayCharge({
+        req,
+        res,
+        modeLabel: 'YEAHPAY CARD',
+        configKey: true,
+        invokeFn: (opts) => yeahpayService.processCardPayment(opts),
+    })
+);
+
+// Generic Kiosk /pay endpoint alias mapping to paynow or card
+router.post('/pay', async (req, res) => {
+    const { action, payWay } = req.body;
+    const isCard = payWay === "CARD" || (action && action.includes("CARD"));
+    return handleYeahPayCharge({
+        req,
+        res,
+        modeLabel: isCard ? 'YEAHPAY CARD' : 'YEAHPAY PAYNOW',
+        configKey: isCard,
+        invokeFn: (opts) => isCard
+            ? yeahpayService.processCardPayment(opts)
+            : yeahpayService.processPayNowPayment(opts),
+    });
 });
 
 // YeahPay WeChat Pay Payment (WXZF)
-router.post('/wechat-payment', async (req, res) => {
-    try {
-        let { amount, deviceSn, salt, tableId, isSplit, splitRowId, bizOrderId } = req.body;
-        if (!deviceSn || !salt) {
-            const config = await resolveTerminalConfig('%WECHAT%');
-            deviceSn = deviceSn || config.deviceSn;
-            salt = salt || config.salt;
-        }
-        if (!deviceSn) {
-            return res.status(400).json({ success: false, code: -1, msg: 'DeviceSN is not configured in Paymode table' });
-        }
-        const result = await yeahpayService.processWeChatPayment({
-            amount,
-            deviceSn,
-            salt,
-            appId: FIXED_APP_ID,
-            bizOrderId
-        });
-        broadcastTerminalStatus(req.io, tableId, amount, 'YEAHPAY WECHAT PAY', result, isSplit, splitRowId);
-        res.json(result);
-    } catch (error) {
-        const failResult = { success: false, code: -1, msg: error.message };
-        broadcastTerminalStatus(req.io, req.body.tableId, req.body.amount, 'YEAHPAY WECHAT PAY', failResult, req.body.isSplit, req.body.splitRowId);
-        res.status(500).json(failResult);
-    }
-});
+router.post('/wechat-payment', (req, res) =>
+    handleYeahPayCharge({
+        req,
+        res,
+        modeLabel: 'YEAHPAY WECHAT PAY',
+        configKey: '%WECHAT%',
+        invokeFn: (opts) => yeahpayService.processWeChatPayment(opts),
+    })
+);
 
 // YeahPay Alipay Payment (ZFBZF)
-router.post('/alipay-payment', async (req, res) => {
-    try {
-        let { amount, deviceSn, salt, tableId, isSplit, splitRowId, bizOrderId } = req.body;
-        if (!deviceSn || !salt) {
-            const config = await resolveTerminalConfig('%ALIPAY%');
-            deviceSn = deviceSn || config.deviceSn;
-            salt = salt || config.salt;
-        }
-        if (!deviceSn) {
-            return res.status(400).json({ success: false, code: -1, msg: 'DeviceSN is not configured in Paymode table' });
-        }
-        const result = await yeahpayService.processAlipayPayment({
-            amount,
-            deviceSn,
-            salt,
-            appId: FIXED_APP_ID,
-            bizOrderId
-        });
-        broadcastTerminalStatus(req.io, tableId, amount, 'YEAHPAY ALIPAY', result, isSplit, splitRowId);
-        res.json(result);
-    } catch (error) {
-        const failResult = { success: false, code: -1, msg: error.message };
-        broadcastTerminalStatus(req.io, req.body.tableId, req.body.amount, 'YEAHPAY ALIPAY', failResult, req.body.isSplit, req.body.splitRowId);
-        res.status(500).json(failResult);
-    }
-});
+router.post('/alipay-payment', (req, res) =>
+    handleYeahPayCharge({
+        req,
+        res,
+        modeLabel: 'YEAHPAY ALIPAY',
+        configKey: '%ALIPAY%',
+        invokeFn: (opts) => yeahpayService.processAlipayPayment(opts),
+    })
+);
 
 // Order Inquiry (TRADE.QUERY.ORDER)
 router.post('/query', async (req, res) => {
     try {
-        let { bizOrderId, bizRefundId, deviceSn, salt } = req.body;
+        let { bizOrderId, bizRefundId, deviceSn, salt, tableId, orderId, amount, method } = req.body;
         if (!bizOrderId) {
             return res.status(400).json({ success: false, code: -1, msg: 'bizOrderId is required for order inquiry' });
         }
+        const pool = await poolPromise;
+        const tenantDb = getTenantDb(req);
+
         if (!deviceSn || !salt) {
             const config = await resolveTerminalConfig(false);
             deviceSn = deviceSn || config.deviceSn;
@@ -304,7 +265,31 @@ router.post('/query', async (req, res) => {
             salt,
             appId: FIXED_APP_ID
         });
-        res.json(result);
+
+        if (result.success || result.code === 0) {
+            try {
+                await recordYeahPayCharge({
+                    pool,
+                    tenantDb,
+                    bizOrderId,
+                    referenceNo: result.referenceNo || null,
+                    amount: amount || 0,
+                    deviceSn,
+                    tableId: tableId || '',
+                    orderId: orderId || '',
+                    method: method || 'YEAHPAY PAYNOW',
+                    status: 'CHARGED',
+                });
+            } catch (recErr) {
+                console.warn('⚠️ [YeahPay /query] Failed to persist recovered charge:', recErr.message);
+            }
+        }
+
+        res.json({
+            ...result,
+            bizOrderId,
+            paymentIdentity: bizOrderId,
+        });
     } catch (error) {
         res.status(500).json({ success: false, code: -1, msg: error.message });
     }

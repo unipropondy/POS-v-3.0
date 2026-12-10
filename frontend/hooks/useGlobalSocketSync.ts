@@ -528,7 +528,15 @@ export function useGlobalSocketSync() {
       const { tableId, session } = payload;
       if (!tableId) return;
       if (session) {
-        useTerminalPaymentStore.getState().setSession(tableId, session, false);
+        const existingLocal = useTerminalPaymentStore.getState().sessions[tableId];
+        const preserveInitiator =
+          Boolean(existingLocal?.isInitiator) &&
+          (!session.bizOrderId || !existingLocal?.bizOrderId || session.bizOrderId === existingLocal.bizOrderId);
+        useTerminalPaymentStore.getState().setSession(
+          tableId,
+          { ...session, isInitiator: preserveInitiator },
+          false
+        );
 
         // If it's split payment, also update the splitRows status!
         if (session.isSplit && session.splitRowId) {

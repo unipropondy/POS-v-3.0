@@ -504,6 +504,32 @@ async function initDB(pool) {
       END
     `);
 
+    // Upgrade: Add GatewayPaymentId column on PaymentTransactionDetails (batch 1)
+    await runQuery("Upgrade PaymentTransactionDetails - Add GatewayPaymentId", `
+      IF COL_LENGTH('dbo.PaymentTransactionDetails', 'GatewayPaymentId') IS NULL
+      BEGIN
+          ALTER TABLE [dbo].[PaymentTransactionDetails] ADD [GatewayPaymentId] NVARCHAR(128) NULL
+      END
+    `);
+
+    // Upgrade: Add filtered unique index on GatewayPaymentId for YeahPay idempotency (batch 2)
+    await runQuery("Upgrade PaymentTransactionDetails - Add GatewayPaymentId unique index", `
+      IF NOT EXISTS (
+          SELECT 1 FROM sys.indexes
+          WHERE object_id = OBJECT_ID(N'[dbo].[PaymentTransactionDetails]')
+            AND name = N'UX_PaymentTransactionDetails_GatewayPaymentId'
+      )
+      BEGIN
+          CREATE UNIQUE NONCLUSTERED INDEX [UX_PaymentTransactionDetails_GatewayPaymentId]
+          ON [dbo].[PaymentTransactionDetails] ([GatewayPaymentId])
+          WHERE [GatewayPaymentId] IS NOT NULL
+      END
+    `);
+    try {
+      const { invalidateGatewayColCache } = require("../services/payment.service");
+      if (typeof invalidateGatewayColCache === "function") invalidateGatewayColCache();
+    } catch (_) {}
+
     // Backfill start_date for PaymentTransactionDetails
     await runQuery("Backfill PaymentTransactionDetails start_date", `
       UPDATE ptd

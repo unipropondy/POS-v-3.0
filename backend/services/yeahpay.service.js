@@ -49,50 +49,54 @@ Mgo5r6wk1g3/psKWDtPmVOw5
         this.syncUrl = 'https://business.yeahpay.sg/acceptance/acceptance-mis-pos/sync';
     }
 
-    async processPayNowPayment({ amount, deviceSn, salt, appId }) {
+    async processPayNowPayment({ amount, deviceSn, salt, appId, bizOrderId }) {
         console.log('🔵 processPayNowPayment called');
         console.log('   Amount:', amount);
         console.log('   DeviceSN:', deviceSn);
         console.log('   Salt:', salt ? 'Yes' : 'No');
         console.log('   AppId:', appId);
         
+        const orderRef = bizOrderId || `PAYNOW${Date.now()}${Math.random().toString(36).substr(2, 8)}`;
         const requestData = {
             paymentRequest: {
-                amount: amount.toString(),
-                bizOrderId: `PAYNOW${Date.now()}${Math.random().toString(36).substr(2, 8)}`
+                amount: Number(amount).toFixed(2),
+                bizOrderId: orderRef
             }
         };
         
-        return await this.sendRequest({
+        const result = await this.sendRequest({
             action: 'TRADE.QRCODE.PayNowPay',
             data: requestData,
             deviceSn, 
             salt, 
             appId
         });
+        return { ...result, bizOrderId: orderRef };
     }
 
-    async processCardPayment({ amount, deviceSn, salt, appId }) {
+    async processCardPayment({ amount, deviceSn, salt, appId, bizOrderId }) {
         console.log('🔵 processCardPayment called');
         console.log('   Amount:', amount);
         console.log('   DeviceSN:', deviceSn);
         console.log('   Salt:', salt ? 'Yes' : 'No');
         console.log('   AppId:', appId);
         
+        const orderRef = bizOrderId || `CARD${Date.now()}${Math.random().toString(36).substr(2, 8)}`;
         const requestData = {
             paymentRequest: {
                 amount: Number(amount).toFixed(2),
-                bizOrderId: `CARD${Date.now()}${Math.random().toString(36).substr(2, 8)}`
+                bizOrderId: orderRef
             }
         };
         
-        return await this.sendRequest({
+        const result = await this.sendRequest({
             action: 'TRADE.CARD.CONSUME',
             data: requestData,
             deviceSn, 
             salt, 
             appId
         });
+        return { ...result, bizOrderId: orderRef };
     }
 
     async processWeChatPayment({ amount, deviceSn, salt, appId, bizOrderId }) {

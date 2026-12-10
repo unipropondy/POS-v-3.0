@@ -51,6 +51,7 @@ import { useTerminalPaymentStore } from "../stores/terminalPaymentStore";
 import { useTableNavigationStore } from "../stores/tableNavigationStore";
 import { CustomerDisplaySync } from "../utils/CustomerDisplaySync";
 import CashDrawerService from "../services/CashDrawerService";
+import { socket } from "../constants/socket";
 
 // --- ROTATING SYNC ICON COMPONENT ---
 const RotatingSyncIcon = ({ size = 16, color = "#3b82f6" }: { size?: number; color?: string }) => {
@@ -155,9 +156,40 @@ const ongoingPayments: Record<string, {
   message: string;
   method: string;
   total: number;
+  isInitiator?: boolean;
+  bizOrderId?: string;
+  paymentIdentity?: string;
+  referenceNo?: string;
+  orderId?: string;
   promise: Promise<any>;
   onUpdate?: (status: "idle" | "processing" | "success" | "cancelled" | "failed", message: string, result: any, error: any) => void;
 }> = {};
+
+const YP_PENDING_PREFIX = "yp_pending_";
+const getPendingKey = (key: string) => `${YP_PENDING_PREFIX}${key}`;
+const savePendingYeahPay = (key: string, data: any) => {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(getPendingKey(key), JSON.stringify(data));
+    }
+  } catch (_) {}
+};
+const loadPendingYeahPay = (key: string): any | null => {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(getPendingKey(key));
+      return raw ? JSON.parse(raw) : null;
+    }
+  } catch (_) {}
+  return null;
+};
+const clearPendingYeahPay = (key: string) => {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(getPendingKey(key));
+    }
+  } catch (_) {}
+};
 
 // 🛡️ GLOBAL MODULE-LEVEL FINALIZATION LOCK:
 // Survives component re-renders, unmounts, and multiple socket/HTTP triggers.
@@ -324,6 +356,11 @@ export default function PaymentScreen() {
         message: terminalSession.message,
         method: terminalSession.method,
         total: terminalSession.total,
+        isInitiator: Boolean(terminalSession.isInitiator),
+        bizOrderId: terminalSession.bizOrderId,
+        paymentIdentity: terminalSession.paymentIdentity || terminalSession.bizOrderId,
+        referenceNo: terminalSession.referenceNo,
+        orderId: terminalSession.orderId,
         promise: Promise.resolve(null),
       };
     }
@@ -341,13 +378,32 @@ export default function PaymentScreen() {
       }
 
       if (terminalSession.status === "success") {
-        const lockKey = (context?.tableId || displayOrderId || "MAIN_PAYMENT_LOCK").toString();
-        if (!globalTerminalFinalizationLocks.has(lockKey) && !finalizationLockRef.current[lockKey]) {
-          handleTerminalPaymentSuccess(
-            terminalSession.method || method,
-            terminalSession.total || total,
-            terminalSession.message
-          );
+        if (cacheKey && ongoingPayments[cacheKey]) {
+          if (terminalSession.bizOrderId && !ongoingPayments[cacheKey].bizOrderId) {
+            ongoingPayments[cacheKey].bizOrderId = terminalSession.bizOrderId;
+            ongoingPayments[cacheKey].paymentIdentity = terminalSession.paymentIdentity || terminalSession.bizOrderId;
+          }
+          if (terminalSession.referenceNo && !ongoingPayments[cacheKey].referenceNo) {
+            ongoingPayments[cacheKey].referenceNo = terminalSession.referenceNo;
+          }
+        }
+        const isTabInitiator = Boolean(
+          ongoingPayments[cacheKey]?.isInitiator || terminalSession.isInitiator
+        );
+        if (isTabInitiator) {
+          const lockKey = (context?.tableId || displayOrderId || "MAIN_PAYMENT_LOCK").toString();
+          if (!globalTerminalFinalizationLocks.has(lockKey) && !finalizationLockRef.current[lockKey]) {
+            handleTerminalPaymentSuccess(
+              terminalSession.method || method,
+              terminalSession.total || total,
+              terminalSession.message
+            );
+          }
+        } else {
+          // Passive tab: NEVER submit /api/sales/save; wait for confirmed DB settlement (order_closed / table EMPTY)
+          setProcessing(true);
+          setPaymentStatus("success");
+          setPaymentMessage("Payment approved on terminal. Waiting for settlement confirmation...");
         }
       } else if (terminalSession.status === "cancelled" || terminalSession.status === "failed") {
         const isCancelled = terminalSession.status === "cancelled";
@@ -356,6 +412,7 @@ export default function PaymentScreen() {
           : "❌ Payment failed";
         const errMsg = terminalSession.message || fallbackMsg;
 
+        if (cacheKey) clearPendingYeahPay(cacheKey);
         delete ongoingPayments[cacheKey];
         setProcessing(false);
         setPaymentStatus(terminalSession.status);
@@ -390,6 +447,116 @@ export default function PaymentScreen() {
     }
   }, [terminalSession, cacheKey, isFocused]);
 
+  // Recover an initiating tab's interrupted YeahPay payment after page refresh/disconnect without re-charging
+  useEffect(() => {
+    if (!isFocused || !cacheKey) return;
+    if (ongoingPayments[cacheKey]?.isInitiator) return;
+    const pending = loadPendingYeahPay(cacheKey);
+    if (!pending?.bizOrderId) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        setProcessing(true);
+        setPaymentStatus("processing");
+        setPaymentMessage("Recovering terminal payment status...");
+        const res = await fetch(`${API_URL}/api/yeahpay/query`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(useAuthStore.getState().token ? { Authorization: `Bearer ${useAuthStore.getState().token}` } : {}),
+          },
+          body: JSON.stringify({
+            bizOrderId: pending.bizOrderId,
+            tableId: pending.tableId || context?.tableId || "",
+            orderId: pending.orderId || displayOrderId || "",
+            amount: pending.amount || total,
+            method: pending.method || method,
+          }),
+        });
+        const data = await res.json();
+        if (cancelled) return;
+        if (data.success || data.code === 0) {
+          ongoingPayments[cacheKey] = {
+            status: "success",
+            message: `✅ ${currencySymbol}${Number(pending.amount || total).toFixed(2)} paid successfully`,
+            method: pending.method || method,
+            total: Number(pending.amount || total),
+            isInitiator: true,
+            bizOrderId: pending.bizOrderId,
+            paymentIdentity: pending.bizOrderId,
+            referenceNo: data.referenceNo || "",
+            orderId: pending.orderId || displayOrderId || "",
+            promise: Promise.resolve(data),
+          };
+          handleTerminalPaymentSuccess(
+            pending.method || method,
+            Number(pending.amount || total),
+            ongoingPayments[cacheKey].message
+          );
+        } else if (!data.pending) {
+          clearPendingYeahPay(cacheKey);
+          setProcessing(false);
+          setPaymentStatus("idle");
+          setPaymentMessage("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setProcessing(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isFocused, cacheKey]);
+
+  // Passive tabs: clear local state and leave /payment ONLY after confirmed DB settlement (order_closed / table EMPTY)
+  useEffect(() => {
+    const targetTableId = context?.tableId ? String(context.tableId).replace(/^\{|\}$/g, "").trim().toLowerCase() : "";
+    const targetOrderId = displayOrderId ? String(displayOrderId).trim() : "";
+    if (!targetTableId && !targetOrderId) return;
+
+    const handleConfirmedSettlement = (payload: any) => {
+      if (ongoingPayments[cacheKey]?.isInitiator) return;
+      const incomingTid = String(payload?.tableId || "").replace(/^\{|\}$/g, "").trim().toLowerCase();
+      const incomingOid = String(payload?.orderId || "").trim();
+      const isTableMatch = targetTableId && incomingTid === targetTableId;
+      const isOrderMatch = targetOrderId && incomingOid === targetOrderId;
+      const isClosed =
+        payload?.status === 0 ||
+        (payload?.orderId !== undefined && !("status" in payload));
+
+      if ((isTableMatch || isOrderMatch) && isClosed) {
+        if (cacheKey) clearPendingYeahPay(cacheKey);
+        delete ongoingPayments[cacheKey];
+        if (context?.tableId) {
+          const tblIdStr = String(context.tableId);
+          useCartStore.getState().clearTableSession(tblIdStr);
+          useTerminalPaymentStore.getState().clearSession(tblIdStr, false);
+        }
+        useOrderContextStore.getState().clearOrderContext();
+        setProcessing(false);
+        setPaymentStatus("idle");
+        setPaymentMessage("");
+        showToast({
+          type: "success",
+          message: "Order Settled",
+          subtitle: "Settlement confirmed on server.",
+        });
+        router.replace(`/(tabs)/category?section=${context?.section || "SECTION_1"}` as any);
+      }
+    };
+
+    socket.on("order_closed", handleConfirmedSettlement);
+    socket.on("table_status_updated", handleConfirmedSettlement);
+    return () => {
+      socket.off("order_closed", handleConfirmedSettlement);
+      socket.off("table_status_updated", handleConfirmedSettlement);
+    };
+  }, [context?.tableId, context?.section, displayOrderId, cacheKey]);
+
   const settingsStore = useCompanySettingsStore((state: { settings: CompanySettings }) => state.settings);
   const currencySymbol = settingsStore.currencySymbol || "$";
   const gstRate = (settingsStore.gstPercentage || 0) / 100;
@@ -421,9 +588,6 @@ export default function PaymentScreen() {
       useTerminalPaymentStore.getState().clearSession(tblIdStr);
       useTableNavigationStore.getState().clearTableLastScreen(tblIdStr);
       useTableNavigationStore.getState().clearSelectedMethod(tblIdStr);
-    }
-    if (cacheKey) {
-      delete ongoingPayments[cacheKey];
     }
 
     const execFn = executeFinalPaymentRef.current || executeFinalPayment;
@@ -1380,6 +1544,20 @@ export default function PaymentScreen() {
           : isYeahPayAlipay
             ? '/api/yeahpay/alipay-payment'
             : '/api/yeahpay/paynow-payment';
+
+      const existingPending = loadPendingYeahPay(cacheKey);
+      const stableBizOrderId =
+        existingPending?.bizOrderId ||
+        `YP${Date.now()}${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+
+      savePendingYeahPay(cacheKey, {
+        bizOrderId: stableBizOrderId,
+        tableId: context?.tableId || "",
+        orderId: displayOrderId || "",
+        amount: total,
+        method,
+        createdAt: Date.now(),
+      });
       
       const fetchPromise = (async () => {
         try {
@@ -1393,7 +1571,9 @@ export default function PaymentScreen() {
               amount: total,
               deviceSn: deviceSn,
               salt: salt || '',
-              tableId: context?.tableId || ''
+              tableId: context?.tableId || '',
+              orderId: displayOrderId || '',
+              bizOrderId: stableBizOrderId,
             })
           });
 
@@ -1420,15 +1600,26 @@ export default function PaymentScreen() {
           if (ongoingPayments[cacheKey]) {
             ongoingPayments[cacheKey].status = status;
             ongoingPayments[cacheKey].message = message;
+            ongoingPayments[cacheKey].bizOrderId = result.bizOrderId || stableBizOrderId;
+            ongoingPayments[cacheKey].paymentIdentity = result.paymentIdentity || result.bizOrderId || stableBizOrderId;
+            ongoingPayments[cacheKey].referenceNo = result.referenceNo || "";
           }
 
           if (context?.tableId) {
-            useTerminalPaymentStore.getState().updateSession(context.tableId, { status, message });
+            useTerminalPaymentStore.getState().updateSession(context.tableId, {
+              status,
+              message,
+              bizOrderId: result.bizOrderId || stableBizOrderId,
+              paymentIdentity: result.paymentIdentity || result.bizOrderId || stableBizOrderId,
+              referenceNo: result.referenceNo || "",
+              orderId: displayOrderId || "",
+            });
           }
 
           if (status === "success") {
             handleTerminalPaymentSuccess(method, total, message);
           } else if (status === "cancelled") {
+            clearPendingYeahPay(cacheKey);
             setPaymentMessage(message);
             Alert.alert('❌ Transaction Cancelled', 'Payment was cancelled on the terminal. Please try again.');
             if (context?.tableId) {
@@ -1436,6 +1627,7 @@ export default function PaymentScreen() {
             }
             delete ongoingPayments[cacheKey];
           } else {
+            clearPendingYeahPay(cacheKey);
             setProcessing(false);
             setPaymentStatus("failed");
             setPaymentMessage(message);
@@ -1473,6 +1665,10 @@ export default function PaymentScreen() {
         message: "Processing payment...",
         method: method,
         total: total,
+        isInitiator: true,
+        bizOrderId: stableBizOrderId,
+        paymentIdentity: stableBizOrderId,
+        orderId: displayOrderId || "",
         promise: fetchPromise
       };
 
@@ -1484,6 +1680,10 @@ export default function PaymentScreen() {
           message: "Processing payment...",
           method: method,
           total: total,
+          isInitiator: true,
+          bizOrderId: stableBizOrderId,
+          paymentIdentity: stableBizOrderId,
+          orderId: displayOrderId || "",
         });
       }
 
@@ -1770,6 +1970,8 @@ export default function PaymentScreen() {
             payMode: method,
             amount: total,
             referenceNo: (ongoingPayments[cacheKey] as any)?.referenceNo || "",
+            bizOrderId: (ongoingPayments[cacheKey] as any)?.bizOrderId || loadPendingYeahPay(cacheKey)?.bizOrderId || "",
+            paymentIdentity: (ongoingPayments[cacheKey] as any)?.paymentIdentity || (ongoingPayments[cacheKey] as any)?.bizOrderId || loadPendingYeahPay(cacheKey)?.bizOrderId || "",
             isTerminalAlreadyProcessed: _isYeahPayFinal,
           });
           finalTotalAmount = total + totalFocAmount;
@@ -1847,6 +2049,10 @@ export default function PaymentScreen() {
       });
       const result = await response.json();
       if (result.success) {
+        if (cacheKey) {
+          clearPendingYeahPay(cacheKey);
+          delete ongoingPayments[cacheKey];
+        }
         const sessionScopeKey = `${cacheKey}:${displayOrderId || "NEW"}`;
         delete checkoutSessionMapRef.current[sessionScopeKey];
         try {

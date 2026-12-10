@@ -4,6 +4,25 @@ const sql = require("mssql");
 const config = require('../config');
 const YeahPayService = require('./yeahpay.service');
 
+const gatewayColCache = new Map();
+function invalidateGatewayColCache(tenantDb) {
+  if (tenantDb) {
+    gatewayColCache.delete(String(tenantDb).trim().toUpperCase());
+  } else {
+    gatewayColCache.clear();
+  }
+}
+async function hasGatewayPaymentIdCol(transaction, tenantDb = 'DEFAULT') {
+  const key = String(tenantDb || 'DEFAULT').trim().toUpperCase();
+  if (gatewayColCache.get(key) === true) return true;
+  const checkRes = await new sql.Request(transaction).query(
+    "SELECT COL_LENGTH('dbo.PaymentTransactionDetails', 'GatewayPaymentId') AS ColLen"
+  );
+  const exists = checkRes.recordset[0]?.ColLen !== null && checkRes.recordset[0]?.ColLen !== undefined;
+  gatewayColCache.set(key, exists);
+  return exists;
+}
+
 const toGuidOrNull = (value) => {
   if (!value) return null;
   const str = String(value).trim();
@@ -24,7 +43,8 @@ async function processSplitPayments({
   orderId = null,
   now = new Date(),
   receiptCount = 0,
-  startDate = undefined   // Optional override: pass original start_date so Settlement screen stays correct after change-payment
+  startDate = undefined,  // Optional override: pass original start_date so Settlement screen stays correct after change-payment
+  tenantDb = 'DEFAULT'
 }) {
   if (!payments || !Array.isArray(payments) || payments.length === 0) {
     throw new Error("Payments array is required and cannot be empty.");
@@ -271,6 +291,14 @@ if (!gatewayResponse.success) {
       }
     }
 
+    const rawGatewayIdentity = payment.bizOrderId || payment.paymentIdentity || payment.gatewayOrderId || null;
+    const gatewayPaymentId =
+      payment.gatewayPaymentId ||
+      (rawGatewayIdentity && (Boolean(dbPaymode.YeahPayEnabled) || payment.isTerminalAlreadyProcessed)
+        ? `${String(tenantDb || 'DEFAULT').trim().toUpperCase()}:${String(rawGatewayIdentity).trim()}`
+        : null);
+
+    const hasGwCol = await hasGatewayPaymentIdCol(transaction, tenantDb);
     const detailReq = new sql.Request(transaction);
     detailReq
       .input("ReferenceType", sql.NVarChar(50), referenceType)
@@ -281,15 +309,28 @@ if (!gatewayResponse.success) {
       .input("CreatedBy", sql.UniqueIdentifier, toGuidOrNull(cashierId))
       .input("startDate", sql.Date, ptdStartDate);
 
-    await detailReq.query(`
-      INSERT INTO [dbo].[PaymentTransactionDetails] (
-        PaymentTransactionId, ReferenceType, ReferenceId, PayModeId, Amount, 
-        ReferenceNo, CreatedDate, CreatedBy, start_date
-      ) VALUES (
-        NEWID(), @ReferenceType, @ReferenceId, @PayModeId, @Amount, 
-        @ReferenceNo, GETDATE(), @CreatedBy, @startDate
-      )
-    `);
+    if (hasGwCol) {
+      detailReq.input("GatewayPaymentId", sql.NVarChar(128), gatewayPaymentId);
+      await detailReq.query(`
+        INSERT INTO [dbo].[PaymentTransactionDetails] (
+          PaymentTransactionId, ReferenceType, ReferenceId, PayModeId, Amount, 
+          ReferenceNo, CreatedDate, CreatedBy, start_date, GatewayPaymentId
+        ) VALUES (
+          NEWID(), @ReferenceType, @ReferenceId, @PayModeId, @Amount, 
+          @ReferenceNo, GETDATE(), @CreatedBy, @startDate, @GatewayPaymentId
+        )
+      `);
+    } else {
+      await detailReq.query(`
+        INSERT INTO [dbo].[PaymentTransactionDetails] (
+          PaymentTransactionId, ReferenceType, ReferenceId, PayModeId, Amount, 
+          ReferenceNo, CreatedDate, CreatedBy, start_date
+        ) VALUES (
+          NEWID(), @ReferenceType, @ReferenceId, @PayModeId, @Amount, 
+          @ReferenceNo, GETDATE(), @CreatedBy, @startDate
+        )
+      `);
+    }
 
     // ============================================================
     // 🆕 AUTO CASH IN ENTRY FOR CASH PAYMENTS
@@ -368,6 +409,10 @@ if (!gatewayResponse.success) {
 
       const legacyReq = new sql.Request(transaction);
 
+      const rawLegacyRef = gatewayReferenceNo || referenceNo;
+      const legacyRefNo = rawLegacyRef ? String(rawLegacyRef).slice(0, 20) : null;
+      const legacyRemarks = String(payModeName + (gatewayResponse ? ' (Gateway)' : '')).slice(0, 150);
+
       await legacyReq
         .input("RestaurantBillId", sql.UniqueIdentifier, toGuidOrNull(referenceId))
         .input("PaymentOrderId", sql.UniqueIdentifier, toGuidOrNull(orderId))
@@ -375,8 +420,8 @@ if (!gatewayResponse.success) {
         .input("PaymentType", sql.Int, 1)
         .input("Paymode", sql.Int, payModeId)
         .input("Amount", sql.Decimal(18, 2), amount)
-        .input("ReferenceNo", sql.VarChar(100), gatewayReferenceNo || referenceNo)
-        .input("Remarks", sql.VarChar(500), payModeName + (gatewayResponse ? ' (Gateway)' : ''))
+        .input("ReferenceNo", sql.VarChar(20), legacyRefNo)
+        .input("Remarks", sql.VarChar(150), legacyRemarks)
         .input("BusinessUnitId", sql.UniqueIdentifier, toGuidOrNull(businessUnitId))
         .input("CreatedBy", sql.UniqueIdentifier, toGuidOrNull(cashierId))
         .input("startDate", sql.Date, resolvedStartDate)
@@ -483,5 +528,6 @@ async function logGatewayTransaction(data, transaction) {
 }
 
 module.exports = {
-  processSplitPayments
+  processSplitPayments,
+  invalidateGatewayColCache,
 };

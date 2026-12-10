@@ -17,6 +17,11 @@ export interface TerminalSession {
   message: string;
   method: string;
   total: number;
+  isInitiator?: boolean;
+  bizOrderId?: string;
+  paymentIdentity?: string;
+  referenceNo?: string;
+  orderId?: string;
   /** Row ID for split payment sessions */
   splitRowId?: string;
   isSplit?: boolean;

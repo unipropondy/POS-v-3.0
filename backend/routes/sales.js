@@ -41,6 +41,11 @@ const {
   getActorScope,
 } = require("../utils/durableIdempotency");
 const {
+  lookupYeahPayCharge,
+  acquireYeahPaySettlementInTx,
+  commitYeahPaySettlementInTx,
+} = require("../utils/yeahpayChargeStore");
+const {
   getBusinessTimezoneSettings,
   getCompanySettings,
 } = require("../utils/settingsCache");
@@ -2765,18 +2770,8 @@ router.post("/save", async (req, res) => {
       return res.status(400).json({ error: validationError });
     }
 
-    // 🛡️ IN-MEMORY CONCURRENT REQUEST & RAPID DUPLICATE DEDUPLICATION GUARD
-    const isQuickServeParsed =
-      req.body.isQuickServe === true || req.body.isQuickServe === "true";
-    const normTable = (tableId || tableNo || "DIRECT")
-      .toString()
-      .trim()
-      .toLowerCase();
-    const normAmount = Number(totalAmount || 0).toFixed(2);
-
-    if (!isSplitParsed && !isQuickServeParsed && normTable !== "direct") {
-      dedupKey = `sale_tbl_${normTable}_amt_${normAmount}`;
-    } else if (clientSettlementId) {
+    // 🛡️ IN-MEMORY CONCURRENT REQUEST DEDUPLICATION GUARD (keyed ONLY by explicit settlementId — never TableNo+Amount+60s)
+    if (clientSettlementId) {
       dedupKey = `sale_sid_${String(clientSettlementId).trim().toLowerCase()}`;
     } else {
       dedupKey = null;
@@ -2838,32 +2833,11 @@ router.post("/save", async (req, res) => {
       }
     }
 
-    // 1b + 2. Run pre-transaction duplicate prevention checks in parallel (cuts remote SQL RTT in half)
-    const shouldRunDbDupeCheck =
-      !isSplitParsed &&
-      !isQuickServeParsed &&
-      normTable !== "direct" &&
-      !!tableNo;
+    // 1b. Pre-transaction check ONLY by explicit OrderId (never TableNo + SysAmount + 60s)
     const shouldRunOrderCheck = !!(orderId && !isSplitParsed);
 
-    if (shouldRunDbDupeCheck || shouldRunOrderCheck) {
-      const dupePromise = shouldRunDbDupeCheck
-        ? pool
-            .request()
-            .input("TableNo", sql.NVarChar(50), String(tableNo).trim())
-            .input("SysAmount", sql.Money, Number(totalAmount || 0)).query(`
-              SELECT TOP 1 SettlementID, BillNo, CreatedOn 
-              FROM SettlementHeader WITH (NOLOCK)
-              WHERE TableNo = @TableNo 
-                AND ABS(SysAmount - @SysAmount) < 0.01
-                AND CreatedOn >= DATEADD(second, -60, GETDATE())
-                AND IsCancelled = 0
-              ORDER BY CreatedOn DESC
-            `)
-        : Promise.resolve(null);
-
-      const orderCheckPromise = shouldRunOrderCheck
-        ? (() => {
+    if (shouldRunOrderCheck) {
+      const orderCheckPromise = (() => {
             const isGuid =
               /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
                 orderId,
@@ -2879,6 +2853,7 @@ router.post("/save", async (req, res) => {
                 FROM SettlementHeader sh WITH (NOLOCK)
                 LEFT JOIN RestaurantInvoice ri WITH (NOLOCK) ON sh.SettlementID = ri.RestaurantBillId
                 WHERE (sh.BillNo = @OrderId OR ri.OrderId = @OrderGuid)
+                  AND ISNULL(sh.IsCancelled, 0) = 0
                   AND NOT EXISTS (
                     SELECT 1 FROM RestaurantOrderCur roc WITH (NOLOCK)
                     WHERE roc.OrderId = @OrderGuid AND roc.isOrderClosed = 0
@@ -2889,6 +2864,7 @@ router.post("/save", async (req, res) => {
                 SELECT TOP 1 sh.SettlementID, sh.BillNo 
                 FROM SettlementHeader sh WITH (NOLOCK)
                 WHERE sh.BillNo = @OrderId
+                  AND ISNULL(sh.IsCancelled, 0) = 0
                   AND NOT EXISTS (
                     SELECT 1 FROM RestaurantOrderCur roc WITH (NOLOCK)
                     WHERE roc.OrderNumber = @OrderId AND roc.isOrderClosed = 0
@@ -2896,27 +2872,9 @@ router.post("/save", async (req, res) => {
               `;
             }
             return reqCheck.query(queryStr);
-          })()
-        : Promise.resolve(null);
+          })();
 
-      const [dbDupeCheck, existingCheck] = await Promise.all([
-        dupePromise,
-        orderCheckPromise,
-      ]);
-
-      if (dbDupeCheck && dbDupeCheck.recordset.length > 0) {
-        const existing = dbDupeCheck.recordset[0];
-        console.warn(
-          `[SAVE SALE DEDUP] Database guard caught duplicate settlement for Table ${tableNo} ($${totalAmount}). Existing Bill: ${existing.BillNo}`,
-        );
-        return res.json({
-          success: true,
-          settlementId: existing.SettlementID,
-          billNo: existing.BillNo,
-          orderId: existing.BillNo,
-          isOrderClosed: true,
-        });
-      }
+      const existingCheck = await orderCheckPromise;
 
       if (existingCheck && existingCheck.recordset.length > 0) {
         const existing = existingCheck.recordset[0];
@@ -2928,9 +2886,50 @@ router.post("/save", async (req, res) => {
           settlementId: existing.SettlementID,
           billNo: existing.BillNo,
           orderId: orderId,
+          isOrderClosed: true,
+          isDuplicatePrevented: true,
         });
       }
     }
+
+    // 1c. Server-validate YeahPay terminal payment identities if provided
+    const normalizedReqOrderId =
+      orderId && !["NEW", "#NEW", "HOLD"].includes(String(orderId).trim().toUpperCase()) && !String(orderId).trim().startsWith("TEMP-")
+        ? String(orderId).trim()
+        : "";
+    const yeahPayTerminalPayments = Array.isArray(payments)
+      ? payments
+          .map((p) => {
+            const bizId = String(p?.bizOrderId || p?.paymentIdentity || p?.gatewayOrderId || "").trim();
+            return bizId && p?.isTerminalAlreadyProcessed
+              ? { bizOrderId: bizId, amount: Number(p.amount || 0) }
+              : null;
+          })
+          .filter(Boolean)
+      : [];
+
+    for (const yp of yeahPayTerminalPayments) {
+      const charged = await lookupYeahPayCharge({ pool, tenantDb, bizOrderId: yp.bizOrderId }).catch(() => null);
+      if (charged) {
+        if (Math.abs(Number(charged.amount || 0) - yp.amount) >= 0.01) {
+          return res.status(422).json({
+            success: false,
+            code: "PAYMENT_AMOUNT_MISMATCH",
+            error: `YeahPay charge ${yp.bizOrderId} amount ($${Number(charged.amount || 0).toFixed(2)}) does not match settlement amount ($${yp.amount.toFixed(2)}).`,
+          });
+        }
+        if (charged.orderId && normalizedReqOrderId && charged.orderId !== normalizedReqOrderId) {
+          return res.status(422).json({
+            success: false,
+            code: "PAYMENT_ORDER_MISMATCH",
+            error: `YeahPay charge ${yp.bizOrderId} belongs to order ${charged.orderId}, not ${normalizedReqOrderId}.`,
+          });
+        }
+      }
+    }
+
+    let replayResponse = null;
+    const yeahPaySettlementsToCommit = [];
 
     let isMemberPayment = false;
     let settlementId;
@@ -2945,6 +2944,33 @@ router.post("/save", async (req, res) => {
 
     await runInTransaction(
       async (transaction) => {
+        // 0. Durable YeahPay payment-identity lock inside transaction
+        for (const yp of yeahPayTerminalPayments) {
+          const ypAcq = await acquireYeahPaySettlementInTx({
+            transaction,
+            tenantDb,
+            bizOrderId: yp.bizOrderId,
+            orderId: normalizedReqOrderId,
+            amount: yp.amount,
+          });
+          if (ypAcq.action === "CONFLICT") {
+            throw Object.assign(new Error(ypAcq.error), {
+              statusCode: ypAcq.statusCode || 409,
+              code: ypAcq.code || "PAYMENT_IDENTITY_CONFLICT",
+            });
+          }
+          if (ypAcq.action === "REPLAY") {
+            replayResponse = ypAcq.responseBody;
+            return;
+          }
+          if (ypAcq.action === "PROCEED") {
+            yeahPaySettlementsToCommit.push({
+              bizOrderId: yp.bizOrderId,
+              payloadHash: ypAcq.payloadHash,
+            });
+          }
+        }
+
         const validCashierGuid = await resolveCashierUserId(
           transaction,
           cashierId,
@@ -3109,6 +3135,60 @@ router.post("/save", async (req, res) => {
 
           if (displayOrderId && displayOrderId.includes("-")) {
             dailySequence = parseInt(displayOrderId.split("-")[1]) || 0;
+          }
+        }
+
+        // 🛡️ GHOST ORDER GUARD: Never generate a new OrderNumber when finalizing an existing order
+        // whose CurrentOrderId was already cleared from TableMaster by another tab/request.
+        if (normalizedReqOrderId && (!displayOrderId || displayOrderId !== normalizedReqOrderId)) {
+          if (!isSplitParsed) {
+            const settledCheck = await transaction
+              .request()
+              .input("ReqOrderNo", sql.NVarChar(100), normalizedReqOrderId)
+              .query(`
+                SELECT TOP 1 SettlementID, BillNo
+                FROM SettlementHeader WITH (UPDLOCK, HOLDLOCK)
+                WHERE BillNo = @ReqOrderNo
+                  AND ISNULL(IsCancelled, 0) = 0
+              `);
+            if (settledCheck.recordset.length > 0) {
+              const existing = settledCheck.recordset[0];
+              replayResponse = {
+                success: true,
+                settlementId: existing.SettlementID,
+                billNo: existing.BillNo,
+                orderId: normalizedReqOrderId,
+                isOrderClosed: true,
+                isDuplicatePrevented: true,
+              };
+              return;
+            }
+          }
+          if (!displayOrderId) {
+            const ordState = await transaction
+              .request()
+              .input("ReqOrderNo", sql.NVarChar(100), normalizedReqOrderId)
+              .query(`
+                SELECT TOP 1 OrderId, isOrderClosed
+                FROM RestaurantOrderCur WITH (UPDLOCK)
+                WHERE OrderNumber = @ReqOrderNo
+              `);
+            if (ordState.recordset.length > 0 && Number(ordState.recordset[0].isOrderClosed) === 1) {
+              throw Object.assign(
+                new Error(`Order ${normalizedReqOrderId} was already closed and cleared from this table. Please reconcile before retrying.`),
+                { statusCode: 409, code: "ORDER_ALREADY_CLEARED" },
+              );
+            }
+            if (cleanTableId) {
+              throw Object.assign(
+                new Error(`Table no longer holds active order ${normalizedReqOrderId}. Please refresh the table before retrying.`),
+                { statusCode: 409, code: "ORDER_ALREADY_CLEARED" },
+              );
+            }
+            displayOrderId = normalizedReqOrderId;
+            if (displayOrderId.includes("-")) {
+              dailySequence = parseInt(displayOrderId.split("-")[1]) || 0;
+            }
           }
         }
 
@@ -3796,6 +3876,7 @@ router.post("/save", async (req, res) => {
               orderId: guidOrderId,
               now,
               receiptCount,
+              tenantDb,
             });
 
             // Update member/customer balance if credit was used
@@ -4708,6 +4789,26 @@ router.post("/save", async (req, res) => {
           }
         }
 
+        const txResponseBody = {
+          success: true,
+          settlementId,
+          billNo: finalBillNo || displayOrderId,
+          orderId: displayOrderId,
+          rewardPointsEarned: 0,
+          memberRewardBalance: null,
+          isOrderClosed: !hasRemaining,
+        };
+
+        for (const ypItem of yeahPaySettlementsToCommit) {
+          await commitYeahPaySettlementInTx({
+            transaction,
+            tenantDb,
+            bizOrderId: ypItem.bizOrderId,
+            payloadHash: ypItem.payloadHash,
+            responseBody: txResponseBody,
+          });
+        }
+
         if (durableAcquired) {
           await commitOperationInTx({
             transaction,
@@ -4718,15 +4819,7 @@ router.post("/save", async (req, res) => {
             actorScope,
             ownerToken: durableOwnerToken,
             statusCode: 200,
-            responseBody: {
-              success: true,
-              settlementId,
-              billNo: finalBillNo || displayOrderId,
-              orderId: displayOrderId,
-              rewardPointsEarned: 0,
-              memberRewardBalance: null,
-              isOrderClosed: !hasRemaining,
-            },
+            responseBody: txResponseBody,
             outboxEvents: [
               {
                 aggregateType: "SALE_SETTLEMENT",
@@ -4745,6 +4838,18 @@ router.post("/save", async (req, res) => {
       { name: "SaveSale", timeoutMs: 60000 },
     );
     durableCommitted = durableAcquired;
+
+    if (replayResponse) {
+      if (dedupKey) {
+        recentSalesDeduplicationCache.set(dedupKey, {
+          status: "resolved",
+          timestamp: Date.now(),
+          response: replayResponse,
+        });
+      }
+      req.idempotencyContext?.markCommitted(200, replayResponse);
+      return res.json(replayResponse);
+    }
 
     // Emit table/cart/order_closed sockets AFTER SQL commit so client fetches never block on uncommitted locks
     if (postCommitSocketEvents.length > 0) {
@@ -5012,7 +5117,12 @@ router.post("/save", async (req, res) => {
       }
     }
     console.error("SAVE SALE ERROR:", err);
-    res.status(500).json({ success: false, error: err.message });
+    const errStatus = err && err.statusCode ? err.statusCode : 500;
+    res.status(errStatus).json({
+      success: false,
+      error: err.message,
+      ...(err && err.code ? { code: err.code } : {}),
+    });
   }
 });
 
