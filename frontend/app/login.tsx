@@ -76,6 +76,7 @@ export default function LoginScreen() {
   const [lockInfo, setLockInfo] = useState<{
     message: string;
     allowedLogins: number;
+    isSameDevice?: boolean;
     activeDevices: { sessionId: string; deviceName: string; ipAddress: string; lastActiveSecondsAgo: number }[];
   } | null>(null);
 
@@ -250,6 +251,7 @@ export default function LoginScreen() {
             data.message ||
             "Maximum allowed devices reached. Log out from another device or take over.",
           allowedLogins: Number(data.allowedLogins || 1),
+          isSameDevice: Boolean(data.isSameDevice),
           activeDevices: Array.isArray(data.activeDevices) ? data.activeDevices : [],
         });
         shakeError();
@@ -677,7 +679,9 @@ export default function LoginScreen() {
                     flex: 1,
                   }}
                 >
-                  Device Limit Reached ({lockInfo?.allowedLogins ?? 1} max)
+                  {lockInfo?.isSameDevice
+                    ? "Already Signed In on This Device"
+                    : `Device Limit Reached (${lockInfo?.allowedLogins ?? 1} max)`}
                 </Text>
               </View>
               <TouchableOpacity
