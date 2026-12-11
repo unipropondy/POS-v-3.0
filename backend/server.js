@@ -532,9 +532,10 @@ app.get(["/modifiers/group/:id", "/api/modifiers/group/:id"], (req, res) =>
 app.get(["/modifiers/:id", "/api/modifiers/:id"], (req, res) =>
   res.redirect(`/api/menu/modifiers/${req.params.id}`),
 );
-app.get(["/image/:id", "/api/image/:id"], (req, res) =>
-  res.redirect(`/api/menu/image/${req.params.id}`),
-);
+app.get(["/image/:id", "/api/image/:id"], (req, res) => {
+  const qs = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+  return res.redirect(`/api/menu/image/${req.params.id}${qs}`);
+});
 app.get(["/company/settings", "/api/company/settings"], (req, res) =>
   res.redirect("/api/company-settings"),
 );
