@@ -17,6 +17,7 @@ import { API_URL } from "../../constants/Config";
 import { Theme } from "../../constants/theme";
 import { useCartStore } from "../../stores/cartStore";
 import { useMenuStore } from "../../stores/menuStore";
+import { useAuthStore } from "../../stores/authStore";
 
 import { isDishAvailableNow } from "../../utils/timeAvailabilityHelper";
 
@@ -500,7 +501,7 @@ export default function CustomerItemDetailsScreen() {
           <Image
             source={{
               uri: dish.Image
-                ? `${API_URL}/api/menu/image/${dish.Image}`
+                ? `${API_URL}/api/menu/image/${dish.Image}${useAuthStore.getState().user?.companyCode ? `?companyCode=${encodeURIComponent(String(useAuthStore.getState().user?.companyCode).trim())}` : ""}`
                 : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=600",
             }}
             style={styles.coverImage}

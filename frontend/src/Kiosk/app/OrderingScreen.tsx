@@ -1,4 +1,5 @@
 import { API, BASE_URL } from "@/config";
+import { useAuthStore } from "@/stores/authStore";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Image as ExpoImage } from "expo-image";
@@ -117,6 +118,37 @@ type Props = {
 
 export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const kioskCompanyCode =
+    useAuthStore((s) => s.user?.companyCode) ||
+    (Platform.OS === "web" && typeof window !== "undefined"
+      ? (() => {
+          try {
+            const ss = window.sessionStorage?.getItem("auth-storage");
+            const sAuth = ss ? JSON.parse(ss) : {};
+            const hasLS = typeof localStorage !== "undefined";
+            const p = hasLS ? JSON.parse(localStorage.getItem("qr_pos_user") || "{}") : {};
+            const cs = hasLS ? JSON.parse(localStorage.getItem("company-settings-storage") || "{}") : {};
+            const rc = hasLS ? JSON.parse(localStorage.getItem("remembered_creds") || "{}") : {};
+            const urlCc = window.location?.search
+              ? new URLSearchParams(window.location.search).get("companyCode")
+              : null;
+            return (
+              sAuth?.state?.user?.companyCode ||
+              p?.state?.user?.companyCode ||
+              p?.user?.companyCode ||
+              p?.companyCode ||
+              cs?.state?.settings?.CompanyCode ||
+              cs?.state?.settings?.companyCode ||
+              rc?.c ||
+              rc?.companyCode ||
+              urlCc ||
+              undefined
+            );
+          } catch {
+            return undefined;
+          }
+        })()
+      : undefined);
   const insets = useSafeAreaInsets();
   const safeBottom = Math.max(
     insets.bottom,
@@ -3701,7 +3733,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
                     <View style={styles.customizeHeroLeftInner}>
                       {selectedDish?.Image ? (
                         <ExpoImage
-                          source={{ uri: `${API}/image/${selectedDish.Image}` }}
+                          source={{ uri: `${API}/menu/image/${selectedDish.Image}${kioskCompanyCode ? `?companyCode=${encodeURIComponent(String(kioskCompanyCode).trim())}` : ""}` }}
                           style={styles.customizeHeroImg}
                           contentFit="cover"
                           cachePolicy="memory-disk"
@@ -4258,7 +4290,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
                       <View style={styles.dishImageBox}>
                         {item.Image ? (
                           <ExpoImage
-                            source={{ uri: `${API}/image/${item.Image}` }}
+                            source={{ uri: `${API}/menu/image/${item.Image}${kioskCompanyCode ? `?companyCode=${encodeURIComponent(String(kioskCompanyCode).trim())}` : ""}` }}
                             style={[
                               styles.dishImg,
                               Platform.OS === "web"
@@ -4663,7 +4695,7 @@ export default function OrderingScreen({ onOrderCompleted, onLogout }: Props) {
                       </View>
                     ) : imageFilename ? (
                       <ExpoImage
-                        source={{ uri: `${API}/image/${imageFilename}` }}
+                        source={{ uri: `${API}/menu/image/${imageFilename}${kioskCompanyCode ? `?companyCode=${encodeURIComponent(String(kioskCompanyCode).trim())}` : ""}` }}
                         style={styles.cartItemThumb}
                         contentFit="cover"
                         cachePolicy="memory-disk"

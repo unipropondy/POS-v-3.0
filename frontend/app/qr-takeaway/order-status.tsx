@@ -23,6 +23,7 @@ import { useOrderContextStore } from "../../stores/orderContextStore";
 import { useCompanySettingsStore } from "../../stores/companySettingsStore";
 import { useGeneralSettingsStore } from "../../stores/generalSettingsStore";
 import { useMenuStore } from "../../stores/menuStore";
+import { useAuthStore } from "../../stores/authStore";
 import { socket } from "../../constants/socket";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Path, Rect, Line, Circle as SvgCircle } from "react-native-svg";
@@ -1148,7 +1149,7 @@ export default function CustomerOrderStatusScreen() {
     const customImg = item.Image || item.image || item.DishImage || item.photo;
     if (customImg) {
       if (String(customImg).startsWith("http")) return customImg;
-      return `${API_URL}/api/menu/image/${customImg}`;
+      return `${API_URL}/api/menu/image/${customImg}${useAuthStore.getState().user?.companyCode ? `?companyCode=${encodeURIComponent(String(useAuthStore.getState().user?.companyCode).trim())}` : ""}`;
     }
 
     // 2. Cross-reference with allDishes in menuStore using dish ID or Name
@@ -1162,7 +1163,7 @@ export default function CustomerOrderStatusScreen() {
 
     if (matchedDish?.Image) {
       if (String(matchedDish.Image).startsWith("http")) return matchedDish.Image;
-      return `${API_URL}/api/menu/image/${matchedDish.Image}`;
+      return `${API_URL}/api/menu/image/${matchedDish.Image}${useAuthStore.getState().user?.companyCode ? `?companyCode=${encodeURIComponent(String(useAuthStore.getState().user?.companyCode).trim())}` : ""}`;
     }
 
     // 3. Fallback to placeholder if dish has no image uploaded

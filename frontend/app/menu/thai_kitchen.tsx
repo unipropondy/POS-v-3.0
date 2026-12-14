@@ -189,7 +189,15 @@ const DishCard = React.memo(
         >
           {dish.Image ? (
             <Image
-              source={{ uri: `${IMAGE_BASE_URL}${dish.Image}` }}
+              source={{
+                uri: `${IMAGE_BASE_URL}${dish.Image}${
+                  useAuthStore.getState().user?.companyCode
+                    ? `?companyCode=${encodeURIComponent(
+                        String(useAuthStore.getState().user?.companyCode).trim()
+                      )}`
+                    : ""
+                }`,
+              }}
               style={styles.dishImg}
               contentFit="cover"
               transition={0}

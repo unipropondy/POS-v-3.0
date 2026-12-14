@@ -19,6 +19,7 @@ import {
 import { useRouter } from "expo-router";
 import { Theme } from "../../constants/theme";
 import { useMenuStore } from "../../stores/menuStore";
+import { useAuthStore } from "../../stores/authStore";
 import { useCartStore } from "../../stores/cartStore";
 import { useOrderContextStore } from "../../stores/orderContextStore";
 import { API_URL } from "../../constants/Config";
@@ -1096,7 +1097,7 @@ export default function CustomerMenuScreen() {
                   <Image
                     source={{
                       uri: item.Image
-                        ? `${API_URL}/api/menu/image/${item.Image}`
+                        ? `${API_URL}/api/menu/image/${item.Image}${useAuthStore.getState().user?.companyCode ? `?companyCode=${encodeURIComponent(String(useAuthStore.getState().user?.companyCode).trim())}` : ""}`
                         : "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?q=80&w=150",
                     }}
                     style={styles.dishImage}

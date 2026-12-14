@@ -93,7 +93,8 @@ const getImageUrl = (imagePath: string | null | undefined) => {
   ) {
     return pathStr;
   }
-  return `${API_URL}/api/menu/image/${pathStr}`;
+  const cc = useAuthStore.getState().user?.companyCode;
+  return `${API_URL}/api/menu/image/${pathStr}${cc ? `?companyCode=${encodeURIComponent(String(cc).trim())}` : ""}`;
 };
 
 const DEFAULT_DISH_IMAGES = [
