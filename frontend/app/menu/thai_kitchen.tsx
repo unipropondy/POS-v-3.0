@@ -109,13 +109,14 @@ const DishCard = React.memo(
     const isSC = (Number(dish.isServiceCharge) === 1 || dish.isServiceCharge === true) && useGeneralSettingsStore.getState().settings.SVCIdentification !== false;
     const isSoldOut = dish.IsSoldOut === true || String(dish.IsSoldOut) === "1" || dish.IsSoldOut === 1 || dish.isSoldOut === true || String(dish.isSoldOut) === "1" || dish.isSoldOut === 1;
     const isOpenItem = Number(dish.IsOpenItem) === 1 || dish.IsOpenItem === true || dish.IsOpenItem === 'true' || dish.IsOpenItem === '1';
+    const landscapeImgHeight = Math.round(Math.min(Math.max((Number(width) || 120) * 0.48, 54), 125));
     return (
       <Pressable
         style={({ pressed }: { pressed: boolean }) => [
           styles.card,
           {
             width,
-            minHeight: isLandscape ? 118 : isPhone ? 140 : isTablet ? 172 : 160,
+            minHeight: isLandscape ? Math.max(118, landscapeImgHeight + 62) : isPhone ? 140 : isTablet ? 172 : 160,
             paddingVertical: isLandscape ? 7 : isPhone ? 10 : isTablet ? 14 : 12,
             paddingHorizontal: isLandscape ? 6 : isPhone ? 8 : isTablet ? 12 : 10,
           },
@@ -174,7 +175,7 @@ const DishCard = React.memo(
           style={[
             styles.dishImageWrap,
             isLandscape
-              ? { width: "94%", height: 54, marginBottom: 6, borderRadius: 8 }
+              ? { width: "94%", height: landscapeImgHeight, marginBottom: 6, borderRadius: 8 }
               : isPhone
               ? { width: 48, height: 48, marginBottom: 4 }
               : isTablet
@@ -218,7 +219,7 @@ const DishCard = React.memo(
             >
               <Ionicons
                 name="restaurant-outline"
-                size={isLandscape ? 24 : isPhone ? 24 : isTablet ? 48 : 40}
+                size={isLandscape ? (landscapeImgHeight >= 90 ? 32 : 24) : isPhone ? 24 : isTablet ? 48 : 40}
                 color={Theme.textMuted}
               />
             </View>
