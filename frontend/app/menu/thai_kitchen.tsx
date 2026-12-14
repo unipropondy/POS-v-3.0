@@ -115,9 +115,9 @@ const DishCard = React.memo(
           styles.card,
           {
             width,
-            minHeight: isLandscape ? 104 : isPhone ? 140 : isTablet ? 172 : 160,
-            paddingVertical: isLandscape ? 6 : isPhone ? 10 : isTablet ? 14 : 12,
-            paddingHorizontal: isLandscape ? 4 : isPhone ? 8 : isTablet ? 12 : 10,
+            minHeight: isLandscape ? 118 : isPhone ? 140 : isTablet ? 172 : 160,
+            paddingVertical: isLandscape ? 7 : isPhone ? 10 : isTablet ? 14 : 12,
+            paddingHorizontal: isLandscape ? 6 : isPhone ? 8 : isTablet ? 12 : 10,
           },
           isLandscape && {
             borderRadius: 12,
@@ -174,7 +174,7 @@ const DishCard = React.memo(
           style={[
             styles.dishImageWrap,
             isLandscape
-              ? { width: 38, height: 38, marginBottom: 3, borderRadius: 19 }
+              ? { width: "94%", height: 54, marginBottom: 6, borderRadius: 8 }
               : isPhone
               ? { width: 48, height: 48, marginBottom: 4 }
               : isTablet
@@ -218,7 +218,7 @@ const DishCard = React.memo(
             >
               <Ionicons
                 name="restaurant-outline"
-                size={isLandscape ? 18 : isPhone ? 24 : isTablet ? 48 : 40}
+                size={isLandscape ? 24 : isPhone ? 24 : isTablet ? 48 : 40}
                 color={Theme.textMuted}
               />
             </View>
@@ -230,7 +230,7 @@ const DishCard = React.memo(
               backgroundColor: "rgba(0,0,0,0.4)",
               justifyContent: "center",
               alignItems: "center",
-              borderRadius: isLandscape ? 19 : isPhone ? 24 : 37.5,
+              borderRadius: isLandscape ? 8 : isPhone ? 24 : 37.5,
             }}>
               <Text style={{
                 color: "#fff",
@@ -275,7 +275,7 @@ const DishCard = React.memo(
             style={[
               styles.dishPrice,
               isLandscape
-                ? { fontSize: 11.5, marginTop: 1 }
+                ? { fontSize: 11.5, marginTop: 2 }
                 : isPhone
                 ? { fontSize: 12 }
                 : isTablet
