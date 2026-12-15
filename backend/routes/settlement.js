@@ -110,7 +110,7 @@ router.get("/payment/:terminal/:userId", async (req, res) => {
       LEFT  JOIN Paymode pm ON pm.Position = ptd.PayModeId
       WHERE ptd.ReferenceType = 'BILL'
         AND ${shDateFilter}
-        AND UPPER(LTRIM(RTRIM(ISNULL(COALESCE(NULLIF(LTRIM(RTRIM(pm.Description)), ''), pm.PayMode), '')))) NOT IN ('CREDIT', 'MEMBER')
+        AND UPPER(LTRIM(RTRIM(ISNULL(COALESCE(NULLIF(LTRIM(RTRIM(pm.Description)), ''), pm.PayMode), '')))) NOT IN ('CREDIT')
         AND ptd.ReferenceId NOT IN (
             SELECT RestaurantBillId FROM RestaurantInvoiceCur
             WHERE StatusCode = 4 AND RestaurantBillId IS NOT NULL
@@ -128,7 +128,7 @@ router.get("/payment/:terminal/:userId", async (req, res) => {
       FROM PaymentDetailCur pdc
       INNER JOIN SettlementHeader sh ON sh.SettlementID = pdc.RestaurantBillId
       WHERE ${pdcDateFilter}
-        AND UPPER(LTRIM(RTRIM(ISNULL(pdc.Remarks, '')))) NOT IN ('CREDIT', 'MEMBER')
+        AND UPPER(LTRIM(RTRIM(ISNULL(pdc.Remarks, '')))) NOT IN ('CREDIT')
         AND (pdc.RestaurantBillId IS NULL OR pdc.RestaurantBillId NOT IN (
             SELECT RestaurantBillId FROM RestaurantInvoiceCur
             WHERE StatusCode = 4 AND RestaurantBillId IS NOT NULL

@@ -448,16 +448,21 @@ async function syncToProfessionalTables(
   } else if (isQROrder === true) {
     finalEntryStatus = "q";
   }
-  const isTakeaway =
+  const isTakeawayHint =
     !tableId ||
     tableId === "undefined" ||
     tableId === "null" ||
-    String(tableId).startsWith("TAKEAWAY");
-  const cleanTableId = isTakeaway
-    ? null
-    : String(tableId)
-      .replace(/^\{|\}$/g, "")
-      .trim();
+    String(tableId).startsWith("TAKEAWAY") ||
+    String(tableId).trim().toUpperCase().startsWith("TW");
+  const cleanTableId =
+    !tableId ||
+    tableId === "undefined" ||
+    tableId === "null" ||
+    String(tableId).startsWith("TAKEAWAY")
+      ? null
+      : String(tableId)
+        .replace(/^\{|\}$/g, "")
+        .trim();
   const cleanOrderNo = String(displayOrderId || "PENDING")
     .replace(/^\{|\}$/g, "")
     .trim();
@@ -522,6 +527,13 @@ async function syncToProfessionalTables(
   const tableCustomerName = initRes.recordsets[1][0]?.CustomerName || null;
   const tableEntryStatus = initRes.recordsets[1][0]?.TableEntryStatus || null;
   const tableSection = initRes.recordsets[1][0]?.DiningSection ?? 4;
+
+  // Resolve Takeaway after TableMaster lookup so TW1..TW6 table GUIDs (DiningSection=4) are recognized as Takeaway
+  const isTakeaway =
+    isTakeawayHint ||
+    Number(tableSection) === 4 ||
+    String(actualTableNo || "").trim().toUpperCase() === "TAKEAWAY" ||
+    String(actualTableNo || "").trim().toUpperCase().startsWith("TW");
 
   const isKioskOrder =
     String(finalEntryStatus || "").trim().toUpperCase() === "K" ||
@@ -772,6 +784,21 @@ async function syncToProfessionalTables(
       let resolvedUnitPrice = unitPrice;
       let comboDetailsJSON = null;
 
+      const isTWItem =
+        isTakeaway ||
+        item.isTakeaway === true ||
+        item.IsTakeaway === true ||
+        item.isTakeAway === true ||
+        item.IsTakeAway === true ||
+        String(item.isTakeaway) === "1" ||
+        String(item.IsTakeaway) === "1" ||
+        String(item.isTakeAway) === "1" ||
+        String(item.IsTakeAway) === "1" ||
+        String(item.isTakeaway).toLowerCase() === "true" ||
+        String(item.IsTakeaway).toLowerCase() === "true" ||
+        String(item.isTakeAway).toLowerCase() === "true" ||
+        String(item.IsTakeAway).toLowerCase() === "true";
+
       if (isCombo) {
         resolvedUnitPrice = unitPrice;
         let selections = item.comboSelections || item.ComboSelections || [];
@@ -797,15 +824,33 @@ async function syncToProfessionalTables(
             }
           }
         }
+        const markComboTakeaway = (groups, depth = 0) => {
+          if (!isTWItem || depth > 5 || !Array.isArray(groups)) return groups;
+          return groups.map((grp) => ({
+            ...grp,
+            items: Array.isArray(grp?.items)
+              ? grp.items.map((opt) => {
+                  const copy = { ...opt, isTakeaway: true };
+                  if (Array.isArray(opt?.comboSelections)) {
+                    copy.comboSelections = markComboTakeaway(opt.comboSelections, depth + 1);
+                  }
+                  if (Array.isArray(opt?.groups)) {
+                    copy.groups = markComboTakeaway(opt.groups, depth + 1);
+                  }
+                  return copy;
+                })
+              : [],
+          }));
+        };
         const comboObj = {
           basePrice: basePrice,
-          groups: Array.isArray(selections) ? selections : []
+          groups: Array.isArray(selections) ? markComboTakeaway(selections) : []
         };
         comboDetailsJSON = JSON.stringify(comboObj);
       }
 
       const noteInfo = { value: String(item.note || item.Note || item.notes || item.Notes || item.Remarks || item.remarks || "").substring(0, 300) };
-      const takeawayInfo = { value: item.isTakeaway || item.IsTakeaway || item.isTakeAway || item.IsTakeAway || false };
+      const takeawayInfo = { value: isTWItem };
 
       const modifiers = Array.isArray(item.modifiers || item.Modifiers) ? (item.modifiers || item.Modifiers) : [];
       let modsJSON = null;
@@ -849,20 +894,6 @@ async function syncToProfessionalTables(
             ? "percentage"
             : "fixed";
       itemRequest.input(p_disctype, sql.NVarChar(20), String(resolvedDiscountType || "fixed").substring(0, 20));
-
-      const isTWItem =
-        item.isTakeaway === true ||
-        item.IsTakeaway === true ||
-        item.isTakeAway === true ||
-        item.IsTakeAway === true ||
-        String(item.isTakeaway) === "1" ||
-        String(item.IsTakeaway) === "1" ||
-        String(item.isTakeAway) === "1" ||
-        String(item.IsTakeAway) === "1" ||
-        String(item.isTakeaway).toLowerCase() === "true" ||
-        String(item.IsTakeaway).toLowerCase() === "true" ||
-        String(item.isTakeAway).toLowerCase() === "true" ||
-        String(item.IsTakeAway).toLowerCase() === "true";
 
       const isSC = !isTWItem && (Number(item.isServiceCharge) === 1 || item.isServiceCharge === true || Number(item.IsServiceCharge) === 1 || item.IsServiceCharge === true);
       let itemSC = null;
@@ -4140,18 +4171,49 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
     const effectivePaymodeName = (paymode.Description || paymode.PayMode || rawMode).trim();
 
     const settlementId = crypto.randomUUID();
-    let totalAmount = Number(order.TotalAmount || 0);
-    const verifiedAmount = verifiedPaidAmount != null && !isNaN(Number(verifiedPaidAmount)) ? Number(verifiedPaidAmount) : null;
-    if (verifiedAmount !== null && verifiedAmount > 0 && Math.abs(totalAmount - verifiedAmount) > 0.01) {
-      console.warn(`⚠️ [settlePaidQROrder] Discrepancy detected for order ${actualOrderNo}: DB TotalAmount=${totalAmount}, VerifiedPaidAmount=${verifiedAmount}. Using verified paid amount for settlement.`);
-      totalAmount = verifiedAmount;
+    const round2 = (v) => Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+    const verifiedAmount =
+      verifiedPaidAmount !== null &&
+      verifiedPaidAmount !== undefined &&
+      !isNaN(Number(verifiedPaidAmount)) &&
+      Number(verifiedPaidAmount) > 0
+        ? round2(verifiedPaidAmount)
+        : null;
+
+    if (verifiedAmount === null) {
+      const msg = `Missing verified payment amount for order ${actualOrderNo}; refusing to record settlement`;
+      console.warn(`⚠️ [settlePaidQROrder] ${msg}`);
+      if (ownsTransaction) {
+        await transaction.rollback();
+        return { success: false, blocked: true, error: msg };
+      }
+      throw new Error(msg);
     }
+
     const takeawayCharge = Number(order.TakeawayCharge || 0);
     const serviceCharge = Number(order.ServiceCharge || 0);
     const totalTax = Number(order.TotalTax || 0);
     const discountAmount = Number(order.DiscountAmount || 0);
     const roundedBy = Number(order.RoundedBy || 0);
-    const subTotal = Number(order.TotalAmountLessFreight || order.TotalLineItemAmount || (totalAmount - takeawayCharge - serviceCharge - totalTax)) || totalAmount;
+    const rawDbTotal = round2(order.TotalAmount || 0);
+    const hasLineSubTotal = order.TotalAmountLessFreight != null || order.TotalLineItemAmount != null;
+    const subTotal = hasLineSubTotal
+      ? Number(order.TotalAmountLessFreight ?? order.TotalLineItemAmount ?? 0)
+      : round2(rawDbTotal - takeawayCharge - serviceCharge - totalTax - roundedBy + discountAmount);
+    const exclusiveSum = round2(subTotal - discountAmount + serviceCharge + takeawayCharge + totalTax + roundedBy);
+    const inclusiveSum = round2(subTotal - discountAmount + serviceCharge + takeawayCharge + roundedBy);
+    const totalAmount = hasLineSubTotal && subTotal > 0
+      ? (Math.abs(rawDbTotal - inclusiveSum) <= 0.01 && totalTax > 0 && Math.abs(rawDbTotal - exclusiveSum) > 0.01
+          ? inclusiveSum
+          : exclusiveSum)
+      : rawDbTotal;
+    const discrepancy = round2(verifiedAmount - totalAmount);
+    const isPaymentMismatch = Math.abs(discrepancy) > 0.01;
+    if (isPaymentMismatch) {
+      console.warn(
+        `⚠️ [settlePaidQROrder] PAYMENT MISMATCH flagged for review on order ${actualOrderNo}: ExpectedTotal=${totalAmount}, VerifiedPaidAmount=${verifiedAmount}, Discrepancy=${discrepancy}. Keeping consistent financial components on SettlementHeader/Invoice and preserving verified payment.`,
+      );
+    }
     const receiptCount = items.reduce((sum, it) => sum + (Number(it.Quantity) || 1), 0);
     const entryStatusUpper = String(order.entry_status || '').trim().toUpperCase();
     const isQROrder = entryStatusUpper === 'Q';
@@ -4313,7 +4375,7 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
       .input('sid', sql.UniqueIdentifier, settlementId)
       .input('orderId', sql.UniqueIdentifier, order.OrderId)
       .input('pmCode', sql.Int, paymode.Position)
-      .input('amount', sql.Decimal(18, 2), totalAmount)
+      .input('amount', sql.Decimal(18, 2), verifiedAmount)
       .input('refNo', sql.VarChar(100), actualOrderNo)
       .input('pmName', sql.VarChar(500), effectivePaymodeName)
       .input('bizId', sql.UniqueIdentifier, order.BusinessUnitId || DEFAULT_GUID)
@@ -4392,7 +4454,16 @@ async function settlePaidQROrder(pool, orderNumber, payModeName = 'Yeahpay Payno
       await transaction.commit();
     }
     console.log(`✅ [settlePaidQROrder] Order ${actualOrderNo} successfully settled with SettlementID: ${settlementId}`);
-    return { success: true, settlementId, billNo: actualOrderNo };
+    return {
+      success: true,
+      settlementId,
+      billNo: actualOrderNo,
+      reconciliationStatus: isPaymentMismatch ? "FLAGGED_MISMATCH" : "MATCHED",
+      needsReview: isPaymentMismatch,
+      expectedTotal: totalAmount,
+      verifiedAmount,
+      discrepancy,
+    };
   } catch (err) {
     if (ownsTransaction) {
       try { await transaction.rollback(); } catch (_) {}
@@ -4753,6 +4824,7 @@ router.post("/complete-online-payment", async (req, res) => {
           if (!settled || !settled.success) {
             throw new Error(`Atomic settlement failed for order ${orderNo}`);
           }
+          const settledExpectedTotal = Number(settled.expectedTotal ?? verifiedPaidAmt ?? 0);
 
           // 6. Order & Table post-settlement DB updates inside the same transaction
           const tableLookup = await atomicTx.request()
@@ -4788,7 +4860,7 @@ router.post("/complete-online-payment", async (req, res) => {
           if (isKioskOrder) {
             await atomicTx.request()
               .input("orderNo", sql.NVarChar(50), orderNo)
-              .input("paidAmt", sql.Decimal(18, 2), verifiedPaidAmt || 0)
+              .input("paidAmt", sql.Decimal(18, 2), settledExpectedTotal)
               .input("entryStatus", sql.VarChar(10), resolvedEntryStatus || null)
               .input("tentNumber", sql.NVarChar(50), req.body.tentNumber || null)
               .input("isTentNumber", sql.Bit, req.body.isTentNumber ? 1 : 0)
@@ -4815,7 +4887,7 @@ router.post("/complete-online-payment", async (req, res) => {
               await atomicTx.request()
                 .input("tableId", sql.UniqueIdentifier, matchedTableId)
                 .input("orderNo", sql.NVarChar(50), orderNo)
-                .input("paidAmt", sql.Decimal(18, 2), verifiedPaidAmt || 0)
+                .input("paidAmt", sql.Decimal(18, 2), settledExpectedTotal)
                 .input("entryStatus", sql.VarChar(10), resolvedEntryStatus || null)
                 .query(`
                   UPDATE TableMaster
@@ -6548,4 +6620,5 @@ router.post("/kiosk/customer/save", async (req, res) => {
 });
 
 router.syncToProfessionalTables = syncToProfessionalTables;
+router.settlePaidQROrder = settlePaidQROrder;
 module.exports = router;

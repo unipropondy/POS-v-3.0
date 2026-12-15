@@ -326,6 +326,8 @@ export default function PaymentScreen() {
   const [processing, setProcessing] = useState(false);
   const [checkoutSessionId, setCheckoutSessionId] = useState("");
   const checkoutSessionMapRef = React.useRef<Record<string, string>>({});
+  const settlementInitiatedRef = React.useRef(false);
+  const passiveSettlementHandledOrderRef = React.useRef<string>("");
   const cacheKey = (context?.tableId || displayOrderId || "").toString();
 
   // --- YEAPAY TERMINAL ZUSTAND STORE SUBSCRIPTION & RECOVERY ---
@@ -454,6 +456,8 @@ export default function PaymentScreen() {
     if (!targetTableId && !targetOrderId) return;
 
     const handleConfirmedSettlement = (payload: any) => {
+      if (settlementInitiatedRef.current) return;
+      if (pathnameRef.current !== "/payment") return;
       if (ongoingPayments[cacheKey]?.isInitiator) return;
       const incomingTid = String(payload?.tableId || "").replace(/^\{|\}$/g, "").trim().toLowerCase();
       const incomingOid = String(payload?.orderId || "").trim();
@@ -464,6 +468,9 @@ export default function PaymentScreen() {
         (payload?.orderId !== undefined && !("status" in payload));
 
       if ((isTableMatch || isOrderMatch) && isClosed) {
+        const handledKey = `${targetTableId || "NA"}:${incomingOid || targetOrderId || "NA"}`;
+        if (passiveSettlementHandledOrderRef.current === handledKey) return;
+        passiveSettlementHandledOrderRef.current = handledKey;
         if (cacheKey) clearPendingYeahPay(cacheKey);
         delete ongoingPayments[cacheKey];
         if (context?.tableId) {
@@ -540,6 +547,8 @@ export default function PaymentScreen() {
 
   useEffect(() => {
     if (isFocused) {
+      settlementInitiatedRef.current = false;
+      passiveSettlementHandledOrderRef.current = "";
       const sessionScopeKey = `${cacheKey}:${displayOrderId || "NEW"}`;
       if (!checkoutSessionMapRef.current[sessionScopeKey]) {
         let persistedKey: string | null = null;
@@ -2057,6 +2066,7 @@ export default function PaymentScreen() {
       });
       const result = await response.json();
       if (result.success) {
+        settlementInitiatedRef.current = true;
         if (cacheKey) {
           clearPendingYeahPay(cacheKey);
           delete ongoingPayments[cacheKey];
