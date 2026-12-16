@@ -3007,7 +3007,7 @@ router.post("/save", async (req, res) => {
             .request()
             .input("MemberId", sql.UniqueIdentifier, memberId)
             .query(
-              "SELECT CreditLimit, CurrentBalance, IsActive FROM MemberMaster WITH (UPDLOCK) WHERE MemberId = @MemberId",
+              "SELECT CreditLimit, CurrentBalance, ISNULL(RewardCredit, 0) AS RewardCredit, IsActive FROM MemberMaster WITH (UPDLOCK) WHERE MemberId = @MemberId",
             );
           const memberCustomer = memberCheck.recordset[0];
 
@@ -3022,7 +3022,7 @@ router.post("/save", async (req, res) => {
             customerType = "MEMBER";
             customerRecord = memberCustomer;
           } else {
-            throw new Error(`Customer ${memberId} not found`);
+            throw Object.assign(new Error(`Customer ${memberId} not found`), { statusCode: 400 });
           }
 
           console.log(
@@ -3099,14 +3099,19 @@ router.post("/save", async (req, res) => {
 
           const currentBalance = Number(customerRecord.CurrentBalance || 0);
           const creditLimit = Number(customerRecord.CreditLimit || 0);
+          const rewardCredit = customerType === "MEMBER" ? Number(customerRecord.RewardCredit || 0) : 0;
+          const availableBalance = (creditLimit - currentBalance) + rewardCredit;
           const projectedBalance = currentBalance + totalCreditAndMember;
 
           console.log(
-            `[SAVE SALE DIAGNOSTIC] Validation: memberId=${memberId}, customerType=${customerType}, totalCreditAndMember=${totalCreditAndMember}, oldBalance=${currentBalance}, projectedBalance=${projectedBalance}`,
+            `[SAVE SALE DIAGNOSTIC] Validation: memberId=${memberId}, customerType=${customerType}, totalCreditAndMember=${totalCreditAndMember}, oldBalance=${currentBalance}, rewardCredit=${rewardCredit}, availableBalance=${availableBalance}, projectedBalance=${projectedBalance}`,
           );
 
-          if (projectedBalance > creditLimit) {
-            throw new Error("Credit limit exceeded");
+          if (totalCreditAndMember > availableBalance + 0.0001) {
+            throw Object.assign(
+              new Error(customerType === "MEMBER" ? "Member balance exceeded" : "Credit limit exceeded"),
+              { statusCode: 400 },
+            );
           }
         }
 
