@@ -2270,7 +2270,12 @@ export default function SettlementScreen() {
           : `${left}\n${right.padStart(48, " ")}\n`;
       };
 
-      let text = "[C]========================================\n";
+      let text = "";
+      if (shopName) text += `[C]<B>${shopName.toUpperCase()}</B>\n`;
+      if (shopAddress) text += `[C]${shopAddress}\n`;
+      if (cs?.phone) text += `[C]Tel: ${cs.phone}\n`;
+      if (shopGst) text += `[C]GST/UEN: ${shopGst}\n`;
+      text += "[C]========================================\n";
       text += "[C]<font size='big'><B>SETTLEMENT REPORT</B></font>\n";
       text += "[C]========================================\n\n";
       text += `[L]<B>User / Cashier:</B> ${selectedCashierId === "ALL" ? "Whole Settlement (All Users)" : (selectedUserObj?.CashierName || "USER").toUpperCase()}\n`;
@@ -2388,6 +2393,19 @@ export default function SettlementScreen() {
           varianceLabel,
           (variance >= 0 ? "+" : "") + formatCurrency(variance) + "\n",
         );
+        const escDenomLines = denominations
+          .map((d) => {
+            const valStr = d.toFixed(2);
+            const count = parseInt(closingCounts[valStr] || "0", 10) || 0;
+            if (count <= 0) return "";
+            return formatTwoCols48(`  $${valStr} x ${count}`, formatCurrency(count * d));
+          })
+          .filter(Boolean);
+        if (escDenomLines.length > 0) {
+          text += "[L]----------------------------------------\n";
+          text += "[L]<B>CLOSING DENOMINATIONS</B>\n";
+          text += escDenomLines.join("");
+        }
       }
       text += "[C]========================================\n";
       text += "[C]SMART-CAFE BY UNIPROSG\n";
