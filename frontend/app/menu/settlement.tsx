@@ -1887,12 +1887,7 @@ export default function SettlementScreen() {
             month: "2-digit",
             year: "numeric",
           });
-      const cashInTotalSum =
-        totalCashInEntries +
-        creditSettlementCashFromPayments +
-        transactions
-          .filter((t) => t.TransactionType === "IN")
-          .reduce((sum, t) => sum + (parseFloat(t.Amount) || 0), 0);
+      const cashInTotalSum = displayCashInCard;
 
       const creditIssuedToday = creditOutstanding.reduce(
         (sum, c) => sum + (parseFloat(c.BilledAmount || c.Amount || 0) || 0),
