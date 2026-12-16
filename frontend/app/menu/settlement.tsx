@@ -1931,17 +1931,19 @@ export default function SettlementScreen() {
             PaymodeName: ci.Reason || "Cash In",
             Amount: parseFloat(ci.Amount) || 0,
           })),
-        ...cashInEntries
-          .filter(
-            (ci) =>
-              ci.CashInType === "LEDGER" ||
-              ci.Reason === "Ledger Payment" ||
-              ci.Reason === "Credit Settlement",
-          )
-          .map((ci) => ({
-            PaymodeName: "Credit Settlement - Cash",
-            Amount: parseFloat(ci.Amount) || 0,
-          })),
+        ...(creditSettlementCashFromPayments > 0
+          ? []
+          : cashInEntries
+              .filter(
+                (ci) =>
+                  ci.CashInType === "LEDGER" ||
+                  ci.Reason === "Ledger Payment" ||
+                  ci.Reason === "Credit Settlement",
+              )
+              .map((ci) => ({
+                PaymodeName: "Credit Settlement - Cash",
+                Amount: parseFloat(ci.Amount) || 0,
+              }))),
         ...payments,
       ];
       const printPaymentsTotal = printPayments.reduce(
