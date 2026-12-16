@@ -1887,7 +1887,7 @@ export default function SettlementScreen() {
             month: "2-digit",
             year: "numeric",
           });
-      const printNetSales = parseFloat(salesSummary?.NetSales) || netSales;
+      const printNetSales = parseFloat(summary?.NetSales) || netSales;
       const cashInTotalSum = displayCashInCard;
 
       const creditIssuedToday = creditOutstanding.reduce(
