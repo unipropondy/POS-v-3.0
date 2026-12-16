@@ -2271,7 +2271,7 @@ export default function SettlementScreen() {
       };
 
       let text = "";
-      if (shopName) text += `[C]<B>${shopName.toUpperCase()}</B>\n`;
+      if (shopName) text += `[C]<font size='big'><B>${shopName.toUpperCase()}</B></font>\n`;
       if (shopAddress) text += `[C]${shopAddress}\n`;
       if (cs?.phone) text += `[C]Tel: ${cs.phone}\n`;
       if (shopGst) text += `[C]GST/UEN: ${shopGst}\n`;
