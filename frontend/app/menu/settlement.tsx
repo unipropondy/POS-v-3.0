@@ -2,6 +2,7 @@ import { API_URL } from "@/constants/Config";
 import { Fonts } from "@/constants/Fonts";
 import { Theme } from "@/constants/theme";
 import { useAuthStore } from "@/stores/authStore";
+import { useCompanySettingsStore } from "@/stores/companySettingsStore";
 import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as Print from "expo-print";
@@ -1956,6 +1957,38 @@ export default function SettlementScreen() {
           ? "SETTLEMENT REPORT"
           : `SETTLEMENT REPORT (${(selectedUserObj?.CashierName || "USER").toUpperCase()})`;
 
+      const cs: any = useCompanySettingsStore.getState().settings;
+      const shopName = cs?.companyName || cs?.name || "";
+      const shopAddress = cs?.address || [cs?.address1, cs?.address2].filter(Boolean).join(", ");
+      const shopGst = cs?.gstRegNo || cs?.gstNumber || cs?.uen || "";
+      const shopHeaderHtml = [
+        shopName
+          ? `<div class="center bold" style="font-size: 15px; text-transform: uppercase;">${shopName}</div>`
+          : "",
+        shopAddress
+          ? `<div class="center" style="font-size: 12px;">${shopAddress}</div>`
+          : "",
+        cs?.phone
+          ? `<div class="center" style="font-size: 12px;">Tel: ${cs.phone}</div>`
+          : "",
+        shopGst
+          ? `<div class="center" style="font-size: 12px;">GST/UEN: ${shopGst}</div>`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("");
+
+      const closingDenomRows = denominations
+        .map((d) => {
+          const valStr = d.toFixed(2);
+          const count = parseInt(closingCounts[valStr] || "0", 10) || 0;
+          if (count <= 0) return "";
+          const sub = count * d;
+          return `<tr><td style="padding-left: 8px;">$${valStr} x ${count}</td><td class="right">${formatCurrency(sub)}</td></tr>`;
+        })
+        .filter(Boolean)
+        .join("");
+
       // 2. Format HTML aligned to 80mm width with centered print-out look
       const html = `
         <html>
@@ -2009,6 +2042,7 @@ export default function SettlementScreen() {
           </head>
           <body>
             <div class="report-wrapper">
+              ${shopHeaderHtml ? `${shopHeaderHtml}<div style="margin-bottom: 6px;"></div>` : ""}
               <div class="divider">========================================</div>
               <div class="title">${reportTitle}</div>
               <div class="divider">========================================</div>
@@ -2199,7 +2233,14 @@ export default function SettlementScreen() {
                         : "Variance (Shortage)"
                   }</td>
                   <td class="right" style="color: ${totalClosing >= totalCashIn - totalCashOutSum ? "#2e7d32" : "#c62828"}">${totalClosing >= totalCashIn - totalCashOutSum ? "+" : ""}${formatCurrency(totalClosing - (totalCashIn - totalCashOutSum))}</td>
-                </tr>`
+                </tr>
+                ${
+                  closingDenomRows
+                    ? `<tr><td colspan="2"><div class="line-divider"></div></td></tr>
+                <tr class="bold"><td colspan="2">CLOSING DENOMINATIONS</td></tr>
+                ${closingDenomRows}`
+                    : ""
+                }`
                     : ""
                 }
               </table>
