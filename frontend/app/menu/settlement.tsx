@@ -1887,6 +1887,7 @@ export default function SettlementScreen() {
             month: "2-digit",
             year: "numeric",
           });
+      const printNetSales = parseFloat(salesSummary?.NetSales) || netSales;
       const cashInTotalSum = displayCashInCard;
 
       const creditIssuedToday = creditOutstanding.reduce(
@@ -2138,7 +2139,7 @@ export default function SettlementScreen() {
                 </tr>
                 <tr class="bold">
                   <td>NET SALES</td>
-                  <td class="right">${formatCurrency(netSales)}</td>
+                  <td class="right">${formatCurrency(printNetSales)}</td>
                 </tr>
               </table>
 
@@ -2325,7 +2326,7 @@ export default function SettlementScreen() {
       text += "[L]----------------------------------------\n";
       text += formatTwoCols48(
         "<B>NET SALES:</B>",
-        "<B>" + formatCurrency(netSales) + "</B>\n",
+        "<B>" + formatCurrency(printNetSales) + "</B>\n",
       );
 
       text += "[C]========================================\n";
@@ -2613,7 +2614,7 @@ export default function SettlementScreen() {
             );
             await SunmiModule.printText("--------------------------------\n");
             await SunmiModule.printText(
-              formatTwoCols32("NET SALES:", formatCurrency(netSales)),
+              formatTwoCols32("NET SALES:", formatCurrency(printNetSales)),
             );
             await SunmiModule.printText("\n");
 
