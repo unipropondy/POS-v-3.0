@@ -1253,7 +1253,7 @@ export default function SettlementScreen() {
     .filter((t) => t.TransactionType === "OUT")
     .reduce((sum, t) => sum + (parseFloat(t.Amount) || 0), 0);
 
-  const effectiveLedgerCashIn = ledgerCashIn + creditSettlementCashFromPayments;
+  const effectiveLedgerCashIn = Math.max(ledgerCashIn, creditSettlementCashFromPayments);
 
   const displayManualCashIn = effectiveLedgerCashIn + manualCashIn;
 
@@ -1897,7 +1897,7 @@ export default function SettlementScreen() {
         (sum, c) => sum + (parseFloat(c.BilledAmount || c.Amount || 0) || 0),
         0,
       );
-      const creditSettledToday =
+      const creditSettledToday = Math.max(
         payments
           .filter((p) => {
             const name = p.PaymodeName?.toUpperCase() || "";
@@ -1907,8 +1907,9 @@ export default function SettlementScreen() {
               name.includes("CREDIT COLLECTED")
             );
           })
-          .reduce((sum, p) => sum + (parseFloat(p.Amount) || 0), 0) +
-        ledgerCashIn;
+          .reduce((sum, p) => sum + (parseFloat(p.Amount) || 0), 0),
+        ledgerCashIn,
+      );
       const creditUnpaidToday = creditOutstanding.reduce(
         (sum, c) => sum + (parseFloat(c.Amount || 0) || 0),
         0,

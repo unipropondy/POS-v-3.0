@@ -468,7 +468,7 @@ export default function PaymentScreen() {
         (payload?.orderId !== undefined && !("status" in payload));
 
       if ((isTableMatch || isOrderMatch) && isClosed) {
-        const handledKey = `${targetTableId || "NA"}:${incomingOid || targetOrderId || "NA"}`;
+        const handledKey = String(targetTableId || targetOrderId || incomingOid || "NA");
         if (passiveSettlementHandledOrderRef.current === handledKey) return;
         passiveSettlementHandledOrderRef.current = handledKey;
         if (cacheKey) clearPendingYeahPay(cacheKey);
