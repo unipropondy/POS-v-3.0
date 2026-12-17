@@ -1119,7 +1119,7 @@ async function syncToProfessionalTables(
             entry_status = COALESCE(@entryStatus, entry_status),
             StartTime = ISNULL(StartTime, GETDATE()),
             ModifiedOn = GETDATE()
-        WHERE ((@targetTableId IS NOT NULL AND TableId = @targetTableId) OR TableNumber = @targetTableNo)
+        WHERE ((@targetTableId IS NOT NULL AND TableId = @targetTableId) OR (@targetTableId IS NULL AND TableNumber = @targetTableNo))
           AND (CurrentOrderId IS NULL OR CurrentOrderId = '' OR CurrentOrderId = 'EMPTY' OR CurrentOrderId = @orderNo);
       END
     `;
@@ -1183,7 +1183,7 @@ async function syncToProfessionalTables(
             entry_status = COALESCE(@entryStatus, entry_status),
             StartTime = ISNULL(StartTime, GETDATE()),
             ModifiedOn = GETDATE()
-        WHERE ((@targetTableId IS NOT NULL AND TableId = @targetTableId) OR TableNumber = @targetTableNo)
+        WHERE ((@targetTableId IS NOT NULL AND TableId = @targetTableId) OR (@targetTableId IS NULL AND TableNumber = @targetTableNo))
           AND (CurrentOrderId IS NULL OR CurrentOrderId = '' OR CurrentOrderId = 'EMPTY' OR CurrentOrderId = @orderNo);
       END
     `);
@@ -2241,6 +2241,7 @@ router.get("/cart/:tableId", async (req, res) => {
             WHERE (RTRIM(LTRIM(Tableno)) = RTRIM(LTRIM(@tableNo)) OR RTRIM(LTRIM(Tableno)) = RTRIM(LTRIM(@tid)))
               AND (isOrderClosed = 0 OR isOrderClosed IS NULL)
               AND OrderNumber IS NOT NULL AND OrderNumber NOT IN ('PENDING', 'NEW', '#NEW', '') AND OrderNumber NOT LIKE 'TEMP-%'
+              AND NOT EXISTS (SELECT 1 FROM TableMaster tmOther WHERE tmOther.CurrentOrderId = RestaurantOrderCur.OrderNumber AND TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND tmOther.TableId <> TRY_CAST(@tid AS UNIQUEIDENTIFIER))
               AND EXISTS (SELECT 1 FROM RestaurantOrderDetailCur d WHERE d.OrderId = RestaurantOrderCur.OrderId AND d.StatusCode <> 0)
             ORDER BY CreatedOn DESC
           `);
@@ -2251,7 +2252,7 @@ router.get("/cart/:tableId", async (req, res) => {
           await pool.request()
             .input("tid", sql.VarChar(50), cleanId)
             .input("oid", sql.NVarChar(50), currentOrderId)
-            .query("UPDATE TableMaster SET CurrentOrderId = @oid, StartTime = ISNULL(StartTime, GETDATE()) WHERE TableNumber = @tid OR (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND TableId = TRY_CAST(@tid AS UNIQUEIDENTIFIER))");
+            .query("UPDATE TableMaster SET CurrentOrderId = @oid, StartTime = ISNULL(StartTime, GETDATE()) WHERE (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NOT NULL AND TableId = TRY_CAST(@tid AS UNIQUEIDENTIFIER)) OR (TRY_CAST(@tid AS UNIQUEIDENTIFIER) IS NULL AND TableNumber = @tid)");
         }
       } catch (err) {
         console.warn("⚠️ Failed to resolve active DB order in /cart:", err.message);
