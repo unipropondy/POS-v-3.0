@@ -5021,6 +5021,7 @@ export default function Category() {
                     </TouchableOpacity>
                   )}
 
+                  {/* Terminal Management removed — POS now tracks by login
                   {canAccessStoreSettings() && (
                     <TouchableOpacity
                       activeOpacity={0.7}
@@ -5047,6 +5048,7 @@ export default function Category() {
                       </Text>
                     </TouchableOpacity>
                   )}
+                  */}
 
                   <TouchableOpacity
                     activeOpacity={0.7}

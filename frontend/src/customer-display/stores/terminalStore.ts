@@ -87,6 +87,24 @@ export const useTerminalStore = create<TerminalState>()(
     {
       name: 'terminal-config-storage',
       storage: createJSONStorage(getStorage),
+      onRehydrateStorage: () => (state) => {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            const rawAuth = window.localStorage.getItem('auth-storage');
+            if (rawAuth) {
+              const loggedUser = JSON.parse(rawAuth)?.state?.user;
+              const uid = loggedUser?.userId || loggedUser?.userName;
+              const uname = loggedUser?.fullName || loggedUser?.userName || String(uid || '');
+              if (uid && state) {
+                const loginCode = `USER_${String(uid)}`;
+                if (state.terminalCode !== loginCode || state.terminalName !== uname) {
+                  state.setTerminal(loginCode, uname);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      },
     },
   ),
 );
