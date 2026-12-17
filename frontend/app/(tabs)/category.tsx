@@ -1843,7 +1843,7 @@ export default function Category() {
       if (isTablet) {
         if (width < 768) cols = 4;
         else if (width < 1024) cols = 6;
-        else if (width < 1280) cols = 8;
+        else if (width < 1100) cols = 8;
         else if (width < 1920) cols = 10;
         else cols = 12;
       } else {
@@ -3597,7 +3597,7 @@ export default function Category() {
             </View>
           </View>
         </View>
-      ) : (width < 1280 || Platform.OS === "android" || Platform.OS === "ios" || !isWindows) ? (
+      ) : (width < 1100 || Platform.OS === "android" || Platform.OS === "ios") ? (
         // --- TABLET / TOUCH HEADER (TWO ROWS MATCHING REFERENCE DESIGN) ---
         <View
           style={{
