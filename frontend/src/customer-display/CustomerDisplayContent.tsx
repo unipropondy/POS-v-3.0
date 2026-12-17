@@ -246,20 +246,52 @@ export default function CustomerDisplayContent() {
     return () => window.removeEventListener('message', handler);
   }, []);
 
-  // Fetch terminals when the modal opens
+  // Auto-pair via active POS login if available (web localStorage auth-storage)
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const rawAuth = window.localStorage.getItem('auth-storage');
+        if (rawAuth) {
+          const parsed = JSON.parse(rawAuth);
+          const loggedUser = parsed?.state?.user;
+          const uid = loggedUser?.userId || loggedUser?.userName;
+          const uname = loggedUser?.fullName || loggedUser?.userName || String(uid || '');
+          if (uid) {
+            const loginCode = `USER_${String(uid)}`;
+            if (useTerminalStore.getState().terminalCode !== loginCode) {
+              useTerminalStore.getState().setTerminal(loginCode, uname);
+            }
+            setShowTerminalModal(false);
+          }
+        }
+      }
+    } catch (_) {}
+  }, []);
+
+  // Fetch cashier logins when the modal opens
   useEffect(() => {
     if (!showTerminalModal) return;
     setTerminalsLoading(true);
-    fetch(`${API_URL}/api/terminal`)
+    let authHeaders: Record<string, string> = {};
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const rawAuth = window.localStorage.getItem('auth-storage');
+        const tok = rawAuth ? JSON.parse(rawAuth)?.state?.token : null;
+        if (tok) authHeaders = { Authorization: `Bearer ${tok}` };
+      }
+    } catch (_) {}
+    fetch(`${API_URL}/api/settlement/users-settlement`, { headers: authHeaders })
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data)) {
-          setTerminals(data);
-        } else if (Array.isArray(data?.data)) {
-          setTerminals(data.data);
-        } else {
-          setTerminals([]);
-        }
+        const list = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []);
+        const mapped = list
+          .filter((u: any) => u.CashierId && u.CashierName)
+          .map((u: any) => ({
+            TerminalCode: `USER_${String(u.CashierId)}`,
+            TerminalName: String(u.CashierName),
+            IsActive: true,
+          }));
+        setTerminals(mapped);
       })
       .catch(() => setTerminals([]))
       .finally(() => setTerminalsLoading(false));
@@ -373,8 +405,8 @@ export default function CustomerDisplayContent() {
             <Ionicons name="tv-outline" size={32} color={Theme.primary} />
             <Text style={styles.terminalModalTitle}>Customer Display Setup</Text>
             <Text style={styles.terminalModalSubtitle}>
-              Select the counter this screen is paired with.{"\n"}
-              The POS at that counter will sync to this display.
+              Select the cashier login this screen is paired with.{"\n"}
+              The POS signed in as that user will sync to this display.
             </Text>
           </View>
 
@@ -389,7 +421,7 @@ export default function CustomerDisplayContent() {
             <View style={{ alignItems: "center", paddingVertical: 24 }}>
               <Ionicons name="alert-circle-outline" size={40} color={Theme.textMuted} />
               <Text style={styles.terminalModalEmpty}>
-                No terminals found.{"\n"}Please configure terminals in the backoffice.
+                No cashier logins found.{"\n"}Please configure users in the backoffice.
               </Text>
             </View>
           ) : (
@@ -415,11 +447,9 @@ export default function CustomerDisplayContent() {
                     />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.terminalItemCode, isSelected && { color: Theme.primary }]}>
-                        {item.TerminalCode}
+                        {item.TerminalName || item.TerminalCode}
                       </Text>
-                      {item.TerminalName ? (
-                        <Text style={styles.terminalItemName}>{item.TerminalName}</Text>
-                      ) : null}
+                      <Text style={styles.terminalItemName}>Cashier Login</Text>
                     </View>
                     {isSelected && (
                       <Ionicons name="checkmark-circle" size={20} color={Theme.primary} />

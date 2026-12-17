@@ -449,7 +449,7 @@ export default function CustomerDisplayContent() {
                       <Text style={[styles.terminalItemCode, isSelected && { color: Theme.primary }]}>
                         {item.TerminalName || item.TerminalCode}
                       </Text>
-                      <Text style={styles.terminalItemName}>{item.TerminalCode}</Text>
+                      <Text style={styles.terminalItemName}>Cashier Login</Text>
                     </View>
                     {isSelected && (
                       <Ionicons name="checkmark-circle" size={20} color={Theme.primary} />

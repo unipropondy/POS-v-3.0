@@ -88,7 +88,18 @@ export const useCompanySettingsStore = create<CompanySettingsState>()(
       fetchSettings: async (userId: string = "1") => {
         set({ loading: true });
         try {
-          const response = await fetch(`${API_URL}/api/company-settings/1`);
+          const headers: Record<string, string> = {};
+          try {
+            if (typeof window !== 'undefined' && window.localStorage) {
+              const rawAuth = window.localStorage.getItem('auth-storage');
+              if (rawAuth) {
+                const parsed = JSON.parse(rawAuth)?.state;
+                if (parsed?.token) headers['Authorization'] = `Bearer ${parsed.token}`;
+                if (parsed?.companyCode) headers['x-company-code'] = parsed.companyCode;
+              }
+            }
+          } catch (_) {}
+          const response = await fetch(`${API_URL}/api/company-settings/1`, { headers });
           const data = await response.json();
 
           if (data && data.success && data.settings) {

@@ -55,6 +55,26 @@ export const useTerminalStore = create<TerminalState>()(
       },
 
       joinSocketRoom: () => {
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            const rawAuth = window.localStorage.getItem('auth-storage');
+            if (rawAuth) {
+              const loggedUser = JSON.parse(rawAuth)?.state?.user;
+              const uid = loggedUser?.userId || loggedUser?.userName;
+              const uname = loggedUser?.fullName || loggedUser?.userName || String(uid || '');
+              if (uid) {
+                const loginCode = `USER_${String(uid)}`;
+                if (get().terminalCode !== loginCode) {
+                  set({ terminalCode: loginCode, terminalName: uname, isConfigured: true });
+                }
+                socket.emit('join_terminal', { terminalCode: loginCode });
+                console.log(`🖥️ [TerminalStore] Joined login socket room: terminal_${loginCode}`);
+                return;
+              }
+            }
+          }
+        } catch (_) {}
+
         const { terminalCode, isConfigured } = get();
         if (!isConfigured || !terminalCode) {
           console.log('🖥️ [TerminalStore] joinSocketRoom: No terminal configured, skipping.');
