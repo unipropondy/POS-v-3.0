@@ -16,6 +16,7 @@ import { Theme } from "../../constants/theme";
 import { API_URL } from "../../constants/Config";
 import * as Print from "expo-print";
 import UniversalPrinter from "../../components/UniversalPrinter";
+import { useAuthStore } from "../../stores/authStore";
 
 const QR_API = (data: string, size = 300) =>
   `https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&data=${encodeURIComponent(data)}&format=png&margin=10`;
@@ -37,7 +38,10 @@ export default function TakeawayQRScreen() {
   const [printing, setPrinting] = useState(false);
 
   const baseUrl = getCustomerBaseUrl();
-  const takeawayQrUrl = `${baseUrl}/qr-takeaway`;
+  const companyCode = useAuthStore((s) => s.user?.companyCode);
+  const takeawayQrUrl = companyCode
+    ? `${baseUrl}/qr-takeaway?companyCode=${encodeURIComponent(String(companyCode).trim())}`
+    : `${baseUrl}/qr-takeaway`;
 
   const fetchQrAsBase64 = async (url: string): Promise<string> => {
     try {
