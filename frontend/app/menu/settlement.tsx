@@ -1888,7 +1888,17 @@ export default function SettlementScreen() {
             year: "numeric",
           });
       const printNetSales =
-        salesTotal - totalDiscount + serviceCharge + gst + roundOff + tips;
+        selectedCashierId === "ALL"
+          ? parseFloat(totalSales?.NetTotal) ||
+            loginWiseSales.reduce(
+              (sum, r) => sum + (parseFloat(r.TotalSales) || 0),
+              0,
+            ) ||
+            netSales
+          : parseFloat(
+              loginWiseSales.find((r) => r.CashierId === selectedCashierId)
+                ?.TotalSales,
+            ) || netSales;
       const cashInTotalSum = displayCashInCard;
 
       const creditIssuedToday = creditOutstanding.reduce(
