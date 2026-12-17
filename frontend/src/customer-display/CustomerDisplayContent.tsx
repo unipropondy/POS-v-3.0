@@ -289,6 +289,7 @@ export default function CustomerDisplayContent() {
           .map((u: any) => ({
             TerminalCode: `USER_${String(u.CashierId)}`,
             TerminalName: String(u.CashierName),
+            UserLogin: u.UserLogin && u.UserLogin !== '-' ? String(u.UserLogin) : String(u.RoleName || 'Cashier'),
             IsActive: true,
           }));
         setTerminals(mapped);
@@ -449,7 +450,7 @@ export default function CustomerDisplayContent() {
                       <Text style={[styles.terminalItemCode, isSelected && { color: Theme.primary }]}>
                         {item.TerminalName || item.TerminalCode}
                       </Text>
-                      <Text style={styles.terminalItemName}>Cashier Login</Text>
+                      <Text style={styles.terminalItemName}>{(item as any).UserLogin || "Cashier"}</Text>
                     </View>
                     {isSelected && (
                       <Ionicons name="checkmark-circle" size={20} color={Theme.primary} />

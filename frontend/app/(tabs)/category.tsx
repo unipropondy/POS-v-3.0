@@ -5050,8 +5050,13 @@ export default function Category() {
 
                   <TouchableOpacity
                     activeOpacity={0.7}
-                    style={styles.subMenuItem}
+                    disabled={settings?.enableCashDrawer === false}
+                    style={[
+                      styles.subMenuItem,
+                      settings?.enableCashDrawer === false && { opacity: 0.4 },
+                    ]}
                     onPress={() => {
+                      if (settings?.enableCashDrawer === false) return;
                       setIsMenuVisible(false);
                       router.push("/cash-drawer" as any);
                     }}
