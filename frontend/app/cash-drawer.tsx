@@ -1,10 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -86,6 +89,8 @@ export default function CashDrawerScreen() {
 
   const [amount, setAmount] = useState("");
   const [remark, setRemark] = useState("");
+  const [attachmentUrl, setAttachmentUrl] = useState("");
+  const [uploading, setUploading] = useState(false);
   const [opening, setOpening] = useState(false);
   const [drawerSuccess, setDrawerSuccess] = useState<boolean | null>(null);
 
@@ -165,6 +170,7 @@ export default function CashDrawerScreen() {
         openedByUserId: user?.userId || "1",
         approvedByUserId: user?.userId || "1",
         openSource: "MANUAL",
+        attachmentUrl: attachmentUrl || null,
       });
       setDrawerSuccess(success);
       setStep(5);
@@ -184,7 +190,69 @@ export default function CashDrawerScreen() {
     setActionType("OTHER");
     setAmount("");
     setRemark("");
+    setAttachmentUrl("");
     setDrawerSuccess(null);
+  };
+
+  const handlePickAttachment = async (mode: "camera" | "gallery") => {
+    try {
+      const permRes =
+        mode === "camera"
+          ? await ImagePicker.requestCameraPermissionsAsync()
+          : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permRes.granted) {
+        Alert.alert(
+          "Permission Required",
+          `We need access to your ${mode === "camera" ? "camera" : "photo library"} to upload receipts.`,
+        );
+        return;
+      }
+
+      const result =
+        mode === "camera"
+          ? await ImagePicker.launchCameraAsync({
+              mediaTypes: ImagePicker.MediaTypeOptions.Images,
+              quality: 0.7,
+            })
+          : await ImagePicker.launchImageLibraryAsync({
+              mediaTypes: ImagePicker.MediaTypeOptions.Images,
+              quality: 0.7,
+            });
+
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const fileUri = result.assets[0].uri;
+
+      setUploading(true);
+      const formData = new FormData();
+      if (Platform.OS === "web") {
+        const res = await fetch(fileUri);
+        const blob = await res.blob();
+        formData.append("image", blob, `receipt_${Date.now()}.jpg`);
+      } else {
+        formData.append("image", {
+          uri: fileUri,
+          name: `receipt_${Date.now()}.jpg`,
+          type: "image/jpeg",
+        } as any);
+      }
+
+      const uploadRes = await fetch(`${API_URL}/api/upload`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: formData,
+      });
+      const uploadJson = await uploadRes.json();
+      if (uploadJson?.imageUrl) {
+        setAttachmentUrl(uploadJson.imageUrl);
+      } else {
+        Alert.alert("Upload Failed", "Could not upload image to server.");
+      }
+    } catch (err) {
+      console.error("Cash drawer upload error:", err);
+      Alert.alert("Upload Error", "Failed to upload receipt image.");
+    } finally {
+      setUploading(false);
+    }
   };
 
   return (
@@ -371,10 +439,79 @@ export default function CashDrawerScreen() {
               onChangeText={setRemark}
             />
 
+            {(actionType === "CASH_IN" || actionType === "CASH_OUT") && (
+              <View style={{ marginBottom: 16 }}>
+                <Text style={{ fontSize: 13, fontFamily: Fonts.bold, color: Theme.textPrimary, marginBottom: 8 }}>
+                  Receipt Attachment
+                </Text>
+                {attachmentUrl ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 8 }}>
+                    <Image
+                      source={{ uri: attachmentUrl.startsWith("http") ? attachmentUrl : `${API_URL}${attachmentUrl}` }}
+                      style={{ width: 64, height: 64, borderRadius: 8, backgroundColor: "#F3F4F6" }}
+                    />
+                    <TouchableOpacity
+                      onPress={() => setAttachmentUrl("")}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: "#FEE2E2" }}
+                    >
+                      <Text style={{ color: "#DC2626", fontFamily: Fonts.bold, fontSize: 12 }}>Remove</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    <TouchableOpacity
+                      onPress={() => handlePickAttachment("camera")}
+                      disabled={uploading}
+                      style={{
+                        flex: 1,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                        paddingVertical: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderStyle: "dashed",
+                        borderColor: "#FB923C",
+                        backgroundColor: "#FFF7ED",
+                      }}
+                    >
+                      <Ionicons name="camera-outline" size={18} color="#EA580C" />
+                      <Text style={{ color: "#EA580C", fontFamily: Fonts.bold, fontSize: 13 }}>
+                        {uploading ? "Uploading..." : "Take Photo"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handlePickAttachment("gallery")}
+                      disabled={uploading}
+                      style={{
+                        flex: 1,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 6,
+                        paddingVertical: 12,
+                        borderRadius: 10,
+                        borderWidth: 1,
+                        borderStyle: "dashed",
+                        borderColor: "#FB923C",
+                        backgroundColor: "#FFF7ED",
+                      }}
+                    >
+                      <Ionicons name="image-outline" size={18} color="#EA580C" />
+                      <Text style={{ color: "#EA580C", fontFamily: Fonts.bold, fontSize: 13 }}>
+                        {uploading ? "Uploading..." : "Upload Image"}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
+
             <TouchableOpacity
-              style={[styles.primaryButton, opening && styles.disabledButton]}
+              style={[styles.primaryButton, (opening || uploading) && styles.disabledButton]}
               onPress={handleConfirmAndOpen}
-              disabled={opening}
+              disabled={opening || uploading}
             >
               {opening ? (
                 <ActivityIndicator color="#fff" />

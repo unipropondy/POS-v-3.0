@@ -42,24 +42,29 @@ export default function CashDrawerReportScreen() {
 
   // Filter selections
   const [actionFilter, setActionFilter] = useState<string>('ALL');
-  const [terminalFilter, setTerminalFilter] = useState<string>('ALL');
-  const [terminals, setTerminals] = useState<string[]>([]);
+  const [userFilter, setUserFilter] = useState<string>('ALL');
+  const [users, setUsers] = useState<{ id: string; name: string }[]>([]);
 
   useEffect(() => {
-    loadTerminals();
+    loadUsers();
   }, []);
 
   useEffect(() => {
     fetchLogs();
-  }, [actionFilter, terminalFilter]);
+  }, [actionFilter, userFilter]);
 
-  const loadTerminals = async () => {
+  const loadUsers = async () => {
     try {
-      const res = await axios.get(`${API_URL}/api/settlement/terminals`);
-      const codes = (res.data || []).map((t: any) => t.TerminalCode);
-      setTerminals(codes);
+      const res = await axios.get(`${API_URL}/api/settlement/users-settlement`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const list = Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
+      const mapped = list
+        .filter((u: any) => u.CashierId && u.CashierName)
+        .map((u: any) => ({ id: String(u.CashierId), name: String(u.CashierName) }));
+      setUsers(mapped);
     } catch (err) {
-      console.warn('Failed to load terminals:', err);
+      console.warn('Failed to load users:', err);
     }
   };
 
@@ -73,7 +78,7 @@ export default function CashDrawerReportScreen() {
       const fromStr = formatLocal(fromDate);
       const toStr = formatLocal(toDate);
 
-      const url = `${API_URL}/api/cash-drawer/logs?fromDate=${fromStr}&toDate=${toStr}&actionType=${actionFilter}&terminalCode=${terminalFilter}`;
+      const url = `${API_URL}/api/cash-drawer/logs?fromDate=${fromStr}&toDate=${toStr}&actionType=${actionFilter}&userId=${userFilter}`;
       const res = await axios.get(url, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -190,16 +195,16 @@ export default function CashDrawerReportScreen() {
         </View>
 
         <View style={styles.dropdownWrapper}>
-          <Text style={styles.filterLabel}>Register / Terminal</Text>
+          <Text style={styles.filterLabel}>Cashier / Login</Text>
           <View style={styles.filterRow}>
-            {['ALL', ...terminals].map((code) => (
+            {[{ id: 'ALL', name: 'ALL' }, ...users].map((u) => (
               <TouchableOpacity
-                key={code}
-                style={[styles.filterChip, terminalFilter === code && styles.filterChipActive]}
-                onPress={() => setTerminalFilter(code)}
+                key={u.id}
+                style={[styles.filterChip, userFilter === u.id && styles.filterChipActive]}
+                onPress={() => setUserFilter(u.id)}
               >
-                <Text style={[styles.filterChipText, terminalFilter === code && styles.filterChipTextActive]}>
-                  {code}
+                <Text style={[styles.filterChipText, userFilter === u.id && styles.filterChipTextActive]}>
+                  {u.name}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -244,8 +249,8 @@ export default function CashDrawerReportScreen() {
                   <Text style={styles.fieldValue}>{item.OpenSource}</Text>
                 </View>
                 <View style={styles.fieldItem}>
-                  <Text style={styles.fieldLabel}>Terminal</Text>
-                  <Text style={styles.fieldValue}>{item.TerminalCode || 'Global'}</Text>
+                  <Text style={styles.fieldLabel}>Login / Cashier</Text>
+                  <Text style={styles.fieldValue}>{item.OpenedByName || item.OpenedByUserId || 'System'}</Text>
                 </View>
                 <View style={styles.fieldItem}>
                   <Text style={styles.fieldLabel}>Status</Text>

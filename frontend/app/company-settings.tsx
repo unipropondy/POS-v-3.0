@@ -1170,6 +1170,8 @@ export default function CompanySettingsScreen() {
               placeholder="••••"
               placeholderTextColor={Theme.textMuted}
               secureTextEntry
+              returnKeyType="done"
+              onSubmitEditing={confirmDelete}
               autoFocus
             />
 

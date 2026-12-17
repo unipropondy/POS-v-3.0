@@ -20,6 +20,7 @@ import UniversalPrinter from "../components/UniversalPrinter";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCompanySettingsStore } from "../stores/companySettingsStore";
 import { useGeneralSettingsStore } from "../stores/generalSettingsStore";
+import { useAuthStore } from "../stores/authStore";
 import { CustomerDisplaySync } from "../utils/CustomerDisplaySync";
 import CashDrawerService from "../services/CashDrawerService";
 
@@ -224,7 +225,9 @@ export default function PaymentSuccess() {
         await AsyncStorage.setItem(key, 'true');
       }
 
-      const userIdVal = await AsyncStorage.getItem("userId") || "1";
+      const authUser = useAuthStore.getState().user;
+      const userIdVal =
+        authUser?.userId || (await AsyncStorage.getItem("userId")) || "1";
       const terminalCodeVal = await AsyncStorage.getItem("terminalCode") || "T1";
       
       await CashDrawerService.openAndLog({

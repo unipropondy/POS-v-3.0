@@ -80,6 +80,10 @@ const isAllowedRole = (): boolean => {
    the server can route to the correct Socket.io room.
    ───────────────────────────────────────────────────────────────────────── */
 const getTerminalCode = (): string | null => {
+  const user = useAuthStore.getState().user;
+  if (user?.userId || user?.userName) {
+    return `USER_${String(user.userId || user.userName)}`;
+  }
   return useTerminalStore.getState().terminalCode;
 };
 

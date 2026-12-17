@@ -875,11 +875,11 @@ router.get('/cash-out/:terminal', authenticateToken, async (req, res) => {
     const pool = req.pool || req.db || getPool();
     const request = pool.request();
 
-    let dateFilter = "COALESCE(CAST(CashOutDate as DATE), start_date) = CAST(GETDATE() as DATE)";
+    let dateFilter = "COALESCE(start_date, CAST(CashOutDate as DATE)) = CAST(GETDATE() as DATE)";
     if (fromDate && toDate) {
       request.input("fromDate", sql.Date, new Date(fromDate));
       request.input("toDate", sql.Date, new Date(toDate));
-      dateFilter = "COALESCE(CAST(CashOutDate as DATE), start_date) BETWEEN @fromDate AND @toDate";
+      dateFilter = "COALESCE(start_date, CAST(CashOutDate as DATE)) BETWEEN @fromDate AND @toDate";
     }
 
     let userFilter = "";
@@ -917,11 +917,11 @@ router.get('/cash-in/:terminal', authenticateToken, async (req, res) => {
     const pool = req.pool || req.db || getPool();
     const request = pool.request();
 
-    let dateFilter = "COALESCE(CAST(CashInDate as DATE), start_date) = CAST(GETDATE() as DATE)";
+    let dateFilter = "COALESCE(start_date, CAST(CashInDate as DATE)) = CAST(GETDATE() as DATE)";
     if (fromDate && toDate) {
       request.input("fromDate", sql.Date, new Date(fromDate));
       request.input("toDate", sql.Date, new Date(toDate));
-      dateFilter = "COALESCE(CAST(CashInDate as DATE), start_date) BETWEEN @fromDate AND @toDate";
+      dateFilter = "COALESCE(start_date, CAST(CashInDate as DATE)) BETWEEN @fromDate AND @toDate";
     }
 
     let userFilter = "";

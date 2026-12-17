@@ -65,6 +65,8 @@ export default function LoginScreen() {
 
   const [userName, setUserName] = useState("");
   const [isUserFocused, setIsUserFocused] = useState(false);
+  const userIdInputRef = useRef<TextInput>(null);
+  const passwordInputRef = useRef<TextInput>(null);
 
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -486,6 +488,8 @@ export default function LoginScreen() {
                       autoCapitalize="characters"
                       autoCorrect={false}
                       returnKeyType="next"
+                      blurOnSubmit={false}
+                      onSubmitEditing={() => userIdInputRef.current?.focus()}
                     />
                   </View>
                 </View>
@@ -506,6 +510,7 @@ export default function LoginScreen() {
                       style={styles.fieldIcon}
                     />
                     <TextInput
+                      ref={userIdInputRef}
                       style={styles.textInput}
                       placeholder="Enter User Name"
                       placeholderTextColor="#9CA3AF"
@@ -520,6 +525,8 @@ export default function LoginScreen() {
                       autoCapitalize="none"
                       autoCorrect={false}
                       returnKeyType="next"
+                      blurOnSubmit={false}
+                      onSubmitEditing={() => passwordInputRef.current?.focus()}
                     />
                   </View>
                 </View>
@@ -540,6 +547,7 @@ export default function LoginScreen() {
                       style={styles.fieldIcon}
                     />
                     <TextInput
+                      ref={passwordInputRef}
                       style={[styles.textInput, { flex: 1 }]}
                       placeholder="Enter Password"
                       placeholderTextColor="#9CA3AF"
