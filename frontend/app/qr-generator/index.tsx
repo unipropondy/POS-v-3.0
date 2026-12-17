@@ -17,6 +17,7 @@ import { Theme } from "../../constants/theme";
 import { API_URL } from "../../constants/Config";
 import * as Print from "expo-print";
 import UniversalPrinter from "../../components/UniversalPrinter";
+import { useAuthStore } from "../../stores/authStore";
 
 // QR Code via web service — works on all platforms (web + native)
 // Uses qrserver.com free API to generate QR images
@@ -98,12 +99,14 @@ export default function QRGeneratorScreen() {
   };
 
   const buildQrUrl = (table: Table) => {
+    const cc = useAuthStore.getState().user?.companyCode;
+    const companyParam = cc ? `&companyCode=${encodeURIComponent(String(cc).trim())}` : "";
     const isTakeaway = table.DiningSection === "4" || String(table.label).toUpperCase().startsWith("TW");
     if (isTakeaway) {
-      return `${baseUrl}/qr-takeaway?tableId=${table.id}&tableNo=${encodeURIComponent(table.label)}&section=TAKEAWAY`;
+      return `${baseUrl}/qr-takeaway?tableId=${table.id}&tableNo=${encodeURIComponent(table.label)}&section=TAKEAWAY${companyParam}`;
     }
     const sectionName = SECTION_NAMES[table.DiningSection] || "SECTION_1";
-    return `${baseUrl}/customer?tableId=${table.id}&tableNo=${encodeURIComponent(table.label)}&section=${sectionName}`;
+    return `${baseUrl}/customer?tableId=${table.id}&tableNo=${encodeURIComponent(table.label)}&section=${sectionName}${companyParam}`;
   };
 
   const sections = ["1", "2", "3", "4"];

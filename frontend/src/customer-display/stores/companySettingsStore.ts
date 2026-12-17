@@ -95,7 +95,8 @@ export const useCompanySettingsStore = create<CompanySettingsState>()(
               if (rawAuth) {
                 const parsed = JSON.parse(rawAuth)?.state;
                 if (parsed?.token) headers['Authorization'] = `Bearer ${parsed.token}`;
-                if (parsed?.companyCode) headers['x-company-code'] = parsed.companyCode;
+                const cc = parsed?.user?.companyCode || parsed?.companyCode;
+                if (cc) headers['X-Company-Code'] = String(cc).trim();
               }
             }
           } catch (_) {}

@@ -42,7 +42,23 @@ export function installNetworkInterceptor() {
       if (isApiRequest) {
         const authState = useAuthStore.getState();
         const token = authState?.token;
-        const companyCode = authState?.user?.companyCode;
+        let companyCode = authState?.user?.companyCode;
+        if (!companyCode && typeof window !== "undefined") {
+          try {
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlCompany = urlParams.get("companyCode");
+            if (urlCompany && urlCompany.trim()) {
+              companyCode = urlCompany.trim();
+              window.localStorage?.setItem("qr_company_code", companyCode);
+              window.sessionStorage?.setItem("qr_company_code", companyCode);
+            } else {
+              companyCode =
+                window.sessionStorage?.getItem("qr_company_code") ||
+                window.localStorage?.getItem("qr_company_code") ||
+                undefined;
+            }
+          } catch {}
+        }
 
         // Build flat Headers dictionary for maximum cross-platform compatibility
         const headersMap: Record<string, string> = {};

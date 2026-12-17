@@ -36,8 +36,15 @@ function getTenantHeaders(): Record<string, string> {
   if (auth?.token) {
     headers["Authorization"] = `Bearer ${auth.token}`;
   }
-  if (auth?.user?.companyCode) {
-    headers["X-Company-Code"] = String(auth.user.companyCode).trim();
+  let cc = auth?.user?.companyCode;
+  if (!cc && typeof window !== "undefined") {
+    try {
+      const urlCompany = new URLSearchParams(window.location.search).get("companyCode");
+      cc = urlCompany || window.sessionStorage?.getItem("qr_company_code") || window.localStorage?.getItem("qr_company_code") || undefined;
+    } catch {}
+  }
+  if (cc) {
+    headers["X-Company-Code"] = String(cc).trim();
   }
   return headers;
 }

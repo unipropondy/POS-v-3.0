@@ -107,6 +107,7 @@ export const usePaymentSettingsStore = create<PaymentSettingsState>()(
           const response = await fetch(`${API_URL}/api/settings`, {
             headers: {
               ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              ...(tenantKey ? { 'X-Company-Code': tenantKey } : {}),
             },
           });
           const data = await response.json();
