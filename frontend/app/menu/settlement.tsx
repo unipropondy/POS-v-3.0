@@ -678,8 +678,27 @@ export default function SettlementScreen() {
       });
       return;
     }
+    if (!hasOpeningSaved) {
+      showToast({
+        type: "warning",
+        message: "Opening Amount Required",
+        subtitle: "Please enter Opening Amount (tap Save for 0.00) before ending the day.",
+      });
+      return;
+    }
+    if (!hasClosingSaved) {
+      showToast({
+        type: "warning",
+        message: "Closing Amount Required",
+        subtitle: "Please enter Closing Amount (tap Save for 0.00) before ending the day.",
+      });
+      return;
+    }
     setShowConfirmModal(true);
   };
+
+  const [hasOpeningSaved, setHasOpeningSaved] = useState(false);
+  const [hasClosingSaved, setHasClosingSaved] = useState(false);
 
   const [totalSales, setTotalSales] = useState<any>({});
   const [payments, setPayments] = useState<any[]>([]);
@@ -1134,6 +1153,9 @@ export default function SettlementScreen() {
           }
         });
         setClosingCounts(newCounts);
+        setHasClosingSaved(closeDenomsRes.data.data.length > 0);
+      } else {
+        setHasClosingSaved(false);
       }
     } catch (err) {
       console.error("❌ FETCH DATA ERROR", err);
@@ -1390,6 +1412,11 @@ export default function SettlementScreen() {
           setOpeningCash(totalOpening.toString());
         }
         setShowLov(false);
+        if (lovMode === "OPEN") {
+          setHasOpeningSaved(true);
+        } else {
+          setHasClosingSaved(true);
+        }
         Alert.alert(
           "Success",
           `${lovMode === "OPEN" ? "Opening" : "Closing"} cash denominations saved.`,
@@ -1935,7 +1962,7 @@ export default function SettlementScreen() {
                 ci.Reason !== "Cash Sale"),
           )
           .map((ci) => ({
-            PaymodeName: ci.Reason || "Cash In",
+            PaymodeName: ci.Reason ? `${ci.Reason} - Cash In` : "Cash In",
             Amount: parseFloat(ci.Amount) || 0,
           })),
         ...(creditSettlementCashFromPayments > 0
@@ -2269,20 +2296,23 @@ export default function SettlementScreen() {
 
       // Generate ESC/POS payload formatters
       const formatTwoCols48 = (left: string, right: string) => {
-        const cleanLeft = left.replace(/<[^>]*>/g, "");
-        const cleanRight = right.replace(/<[^>]*>/g, "");
+        const cleanLeft = left.replace(/\x1B\x45[\x00\x01]|\x1D\x21[\x00\x01]|<[^>]*>/g, "");
+        const cleanRight = right.replace(/\x1B\x45[\x00\x01]|\x1D\x21[\x00\x01]|<[^>]*>/g, "");
         const spaceCount = 48 - cleanLeft.length - cleanRight.length;
         return spaceCount > 0
           ? `${left}${" ".repeat(spaceCount)}${right}\n`
           : `${left}\n${right.padStart(48, " ")}\n`;
       };
+      const DH_BOLD_ON = "\x1B\x45\x01\x1D\x21\x01";
+      const DH_BOLD_OFF = "\x1D\x21\x00\x1B\x45\x00";
+      const MICRO_FEED = "\x1B\x4A\x0C"; // ESC J 12 dots (~1.5mm)
 
       let text = "";
       if (shopName) text += `[C]<font size='big'><B>${shopName.toUpperCase()}</B></font>\n`;
       if (shopAddress) text += `[C]${shopAddress}\n`;
       if (cs?.phone) text += `[C]Tel: ${cs.phone}\n`;
       if (shopGst) text += `[C]GST/UEN: ${shopGst}\n`;
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += "[C]<font size='big'><B>SETTLEMENT REPORT</B></font>\n";
       text += "[C]========================================\n\n";
       text += `[L]<B>User / Cashier:</B> ${selectedCashierId === "ALL" ? "Whole Settlement (All Users)" : (selectedUserObj?.CashierName || "USER").toUpperCase()}\n`;
@@ -2290,9 +2320,9 @@ export default function SettlementScreen() {
       text += `[L]<B>Generated:</B> ${formatDateTime(new Date())}\n\n`;
 
       if (selectedCashierId === "ALL" && loginWiseSales.length > 0) {
-        text += "[C]========================================\n";
+        text += "[L]================================================\n";
         text += "[C]<B>CASHIER SALES BREAKDOWN</B>\n";
-        text += "[C]========================================\n";
+        text += "[L]================================================\n";
         loginWiseSales.forEach((u) => {
           text += formatTwoCols48(
             `${u.CashierName.toUpperCase()}`,
@@ -2302,9 +2332,9 @@ export default function SettlementScreen() {
         text += "[C]----------------------------------------\n\n";
       }
 
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += "[C]<B>SALES SUMMARY</B>\n";
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += formatTwoCols48(
         "Gross Sales:",
         formatCurrency(totalSales.SubTotal),
@@ -2334,19 +2364,19 @@ export default function SettlementScreen() {
 
       text += formatTwoCols48("Round Off:", formatCurrency(displayRoundOff));
       text += formatTwoCols48("Tips:", formatCurrency(totalSales.Tips));
-      text += "[L]----------------------------------------\n";
+      text += "[L]------------------------------------------------\n";
       text += formatTwoCols48(
-        "<B>NET SALES:</B>",
-        "<B>" + formatCurrency(printNetSales) + "</B>\n",
+        `${DH_BOLD_ON}NET SALES:`,
+        `${formatCurrency(printNetSales)}${DH_BOLD_OFF}`,
       );
 
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += "[C]<B>PAYMENT MOVEMENTS</B>\n";
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       printPayments.forEach((p) => {
         text += formatTwoCols48(p.PaymodeName + ":", formatCurrency(p.Amount));
       });
-      text += "[L]----------------------------------------\n";
+      text += "[L]------------------------------------------------\n";
       text += "[L]<B>CREDIT ACTIVITY</B>\n";
       text += formatTwoCols48(
         "  Issued Today:",
@@ -2360,35 +2390,35 @@ export default function SettlementScreen() {
         "  <B>Unpaid Today:</B>",
         "<B>" + formatCurrency(creditUnpaidToday) + "</B>\n",
       );
-      text += "[L]----------------------------------------\n";
+      text += "[L]------------------------------------------------\n";
       text += formatTwoCols48(
-        "<B>TOTAL MOVEMENTS:</B>",
-        "<B>" + formatCurrency(printPaymentsTotal) + "</B>\n",
+        `${DH_BOLD_ON}TOTAL MOVEMENTS:`,
+        `${formatCurrency(printPaymentsTotal)}${DH_BOLD_OFF}`,
       );
 
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += "[C]<B>CASH DRAWER SUMMARY</B>\n";
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += formatTwoCols48(
         "Opening Float:",
         formatCurrency(displayOpeningAmount),
       );
       text += formatTwoCols48("Cash Sales:", formatCurrency(normalCashSales));
 
-      text += formatTwoCols48("Cash In:", formatCurrency(cashInTotalSum));
+      text += formatTwoCols48("Total Cash In:", formatCurrency(cashInTotalSum));
       text += formatTwoCols48("Cash Out:", formatCurrency(totalCashOutSum));
-      text += "[L]----------------------------------------\n";
+      text += "[L]------------------------------------------------\n";
       text += formatTwoCols48(
-        "<font size='big'><B>EXPECTED CASH:</B></font>",
-        "<font size='big'><B>" +
-          formatCurrency(totalCashIn - totalCashOutSum) +
-          "</B></font>\n",
+        `${DH_BOLD_ON}EXPECTED CASH:`,
+        `${formatCurrency(totalCashIn - totalCashOutSum)}${DH_BOLD_OFF}`,
       );
       if (totalClosing > 0) {
+        text += MICRO_FEED;
         text += formatTwoCols48(
           "<B>CLOSING AMOUNT:</B>",
-          "<B>" + formatCurrency(totalClosing) + "</B>\n",
+          "<B>" + formatCurrency(totalClosing) + "</B>",
         );
+        text += MICRO_FEED;
         const variance = totalClosing - (totalCashIn - totalCashOutSum);
         const varianceLabel =
           variance === 0
@@ -2397,8 +2427,8 @@ export default function SettlementScreen() {
               ? "Variance (Surplus):"
               : "Variance (Shortage):";
         text += formatTwoCols48(
-          varianceLabel,
-          (variance >= 0 ? "+" : "") + formatCurrency(variance) + "\n",
+          `${DH_BOLD_ON}${varianceLabel}`,
+          `${(variance >= 0 ? "+" : "") + formatCurrency(variance)}${DH_BOLD_OFF}`,
         );
         const escDenomLines = denominations
           .map((d) => {
@@ -2409,12 +2439,12 @@ export default function SettlementScreen() {
           })
           .filter(Boolean);
         if (escDenomLines.length > 0) {
-          text += "[L]----------------------------------------\n";
+          text += "[L]------------------------------------------------\n";
           text += "[L]<B>CLOSING DENOMINATIONS</B>\n";
           text += escDenomLines.join("");
         }
       }
-      text += "[C]========================================\n";
+      text += "[L]================================================\n";
       text += "[C]SMART-CAFE BY UNIPROSG\n";
       text += "[C]========================================\n\n\n\n";
 
@@ -3593,7 +3623,7 @@ export default function SettlementScreen() {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                 >
-                  {formatCurrency(displayOpeningAmount)}
+                  {hasOpeningSaved ? formatCurrency(displayOpeningAmount) : "--"}
                 </Text>
               </TouchableOpacity>
 
@@ -3838,7 +3868,7 @@ export default function SettlementScreen() {
                   numberOfLines={1}
                   adjustsFontSizeToFit
                 >
-                  {formatCurrency(totalClosing)}
+                  {hasClosingSaved ? formatCurrency(totalClosing) : "--"}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -4160,7 +4190,7 @@ export default function SettlementScreen() {
                           }}
                         >
                           <Text style={styles.tableCellText}>
-                            {ci.Reason || "Cash In"}
+                            {ci.Reason ? `${ci.Reason} - Cash In` : "Cash In"}
                           </Text>
                           <Ionicons
                             name="create-outline"
