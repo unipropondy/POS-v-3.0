@@ -1866,7 +1866,7 @@ export default function PaymentScreen() {
 
         const result = await response.json();
         if (result.success) {
-          router.push({
+          router.replace({
             pathname: "/payment_success" as any,
             params: {
               total: total.toFixed(2),
@@ -2079,7 +2079,7 @@ export default function PaymentScreen() {
           }
         } catch (_) {}
         // Navigate first — let the success screen mount fully before mutating store state
-        router.push({
+        router.replace({
           pathname: "/payment_success" as any,
           params: {
             total: finalTotalAmount.toFixed(2),
