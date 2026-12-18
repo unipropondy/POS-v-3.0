@@ -1618,6 +1618,13 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
     const sendRequestId = logicalSendKeyRef.current.key;
 
     let targetOrderId = activeOrder?.orderId || currentTableOrderId;
+    const hasKnownOrderId = Boolean(
+      targetOrderId &&
+      targetOrderId !== "NEW" &&
+      targetOrderId !== "PENDING" &&
+      targetOrderId !== "#NEW",
+    );
+    const isAdditional = cart.some((i: any) => isItemSent(i));
 
     // 🚀 SPEED OPTIMIZATION: Optimistic UI
     appendOrder(targetOrderId || "NEW", orderContext, unsentItems);
@@ -1638,52 +1645,38 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
       payableAmount,
     );
 
-    showToast({
-      type: "success",
-      message: "Order Sent",
-      subtitle: "Kitchen notified.",
-      duration: 800,
-    });
-
-    // 🚀 RESTORED REDIRECT: Back to map as requested
-    // 🚀 HYPER-SPEED SEND: Notify Kitchen and Printer INSTANTLY
     const currentOrderId = targetOrderId || "NEW";
     const currentItems = [...unsentItems];
 
-    // 1. Alert KDS immediately (if KDS is enabled in settings)
-    if (enableKDS !== false) {
-      socket.emit("new_order", {
-        orderId: currentOrderId,
-        context: orderContext,
-        items: currentItems.map((i) => ({ ...i, status: "SENT" })),
-        createdAt: Date.now(),
-      });
-    }
+    const dispatchKitchenNotifications = (finalOrderId: string) => {
+      // 1. Alert KDS (if KDS is enabled in settings)
+      if (enableKDS !== false) {
+        socket.emit("new_order", {
+          orderId: finalOrderId,
+          context: orderContext,
+          items: currentItems.map((i) => ({ ...i, status: "SENT" })),
+          createdAt: Date.now(),
+        });
+      }
 
-    // 2. Start Printers immediately (if KOT is enabled in settings)
-    if (enableKOT !== false) {
-      (async () => {
-        const isAdditional = cart.some((i: any) => isItemSent(i));
-        await UniversalPrinter.routeAndPrintOrderKOT(
-          currentOrderId,
-          orderContext,
-          currentItems,
-          isAdditional,
-          user?.userName || "Staff",
-          true // skipDuplicateGuard: cashier manual send is always authoritative
-        );
-      })();
-    }
+      // 2. Start Printers (if KOT is enabled in settings)
+      if (enableKOT !== false) {
+        (async () => {
+          await UniversalPrinter.routeAndPrintOrderKOT(
+            finalOrderId,
+            orderContext,
+            currentItems,
+            isAdditional,
+            user?.userName || "Staff",
+            true // skipDuplicateGuard: cashier manual send is always authoritative
+          );
+        })();
+      }
+    };
 
     const shouldSkipRedirect = skipRedirect || enableDirectPaymentToProcess;
 
-    // 3. Close Sidebar & Redirect instantly
-    if (!shouldSkipRedirect) {
-      router.replace(`/(tabs)/category?section=${orderContext.section}`);
-    }
-
-    // 4. Handle Server Save in the background
-    (async () => {
+    const persistSendToServer = async (): Promise<string | null> => {
       try {
         const sendRes = await fetch(`${API_URL}/api/orders/send`, {
           method: "POST",
@@ -1747,15 +1740,55 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
             undefined,
             payableAmount,
           );
+          return officialOrderId;
         } else {
           useCartStore.getState().fetchCartFromDB(orderContext.tableId!);
+          return null;
         }
       } catch (err) {
         console.error("Background Send Error:", err);
+        return null;
       } finally {
         isSendingOrderRef.current = false;
       }
-    })();
+    };
+
+    if (hasKnownOrderId) {
+      // Existing order already has an official Order ID → emit & print immediately
+      dispatchKitchenNotifications(currentOrderId);
+
+      showToast({
+        type: "success",
+        message: "Order Sent",
+        subtitle: "Kitchen notified.",
+        duration: 800,
+      });
+
+      if (!shouldSkipRedirect) {
+        router.replace(`/(tabs)/category?section=${orderContext.section}`);
+      }
+
+      void persistSendToServer();
+    } else {
+      // Brand-new order → wait for backend to assign official Order ID before KDS/KOT
+      const officialOrderId = await persistSendToServer();
+      const resolvedOrderId = officialOrderId || currentOrderId;
+      dispatchKitchenNotifications(resolvedOrderId);
+
+      showToast({
+        type: "success",
+        message: "Order Sent",
+        subtitle:
+          resolvedOrderId !== "NEW"
+            ? `Kitchen notified. Order #${resolvedOrderId}`
+            : "Kitchen notified.",
+        duration: 800,
+      });
+
+      if (!shouldSkipRedirect) {
+        router.replace(`/(tabs)/category?section=${orderContext.section}`);
+      }
+    }
   };
 
   const renderEmptyState = () => (
@@ -2253,7 +2286,11 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
                                 // 🚀 Print checkout bill if Checkout Bill setting is ON
                                 if (enableCheckoutBill) {
                                   try {
-                                    let displayOrderId = activeOrder?.orderId || currentTableOrderId || "NEW";
+                                    let displayOrderId =
+                                      useCartStore.getState().tableOrderIds[tableId] ||
+                                      activeOrder?.orderId ||
+                                      currentTableOrderId ||
+                                      "NEW";
                                     if (
                                       displayOrderId === "NEW" ||
                                       displayOrderId === "PENDING" ||
@@ -2415,7 +2452,11 @@ export default React.memo(function CartSidebar({ width = 400 }: CartSidebarProps
                                 // 🚀 Print checkout bill if Checkout Bill setting is ON
                                 if (enableCheckoutBill) {
                                   try {
-                                    let displayOrderId = activeOrder?.orderId || currentTableOrderId || "NEW";
+                                    let displayOrderId =
+                                      useCartStore.getState().tableOrderIds[tableId] ||
+                                      activeOrder?.orderId ||
+                                      currentTableOrderId ||
+                                      "NEW";
                                     if (
                                       displayOrderId === "NEW" ||
                                       displayOrderId === "PENDING" ||
