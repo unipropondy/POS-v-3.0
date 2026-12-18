@@ -1,4 +1,4 @@
-export type PrinterType = 'SUNMI' | 'LAN' | 'USB';
+export type PrinterType = 'SUNMI' | 'IMIN' | 'LAN' | 'USB';
 
 /**
  * Identifies which subsystem is sending the print job:

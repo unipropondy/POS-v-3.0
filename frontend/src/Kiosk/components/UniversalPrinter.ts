@@ -1120,6 +1120,18 @@ export const UniversalPrinter = {
             console.log("✅ Kiosk receipt printed via configured USB printer:", kioskConfig.usbDeviceName || kioskConfig.printerName);
             return true;
           }
+        } else if (kioskConfig.type === "IMIN") {
+          const { iminPrinterDriver } = require("../../services/printer/drivers/IminPrinter");
+          const { PrinterFormatter } = require("../../services/printer/PrinterFormatter");
+          const raw = PrinterFormatter.buildReceipt(saleData, company, kioskConfig.paperWidth || "80mm", {
+            autoCut: kioskConfig.autoCut ?? true,
+            openDrawer: kioskConfig.openDrawer ?? false,
+          });
+          const printedImin = await iminPrinterDriver.printRaw(raw, kioskConfig);
+          if (printedImin) {
+            console.log("✅ Kiosk receipt printed via iMin built-in printer");
+            return true;
+          }
         } else if (kioskConfig.type === "SUNMI") {
           const { sunmiPrinterDriver } = require("../../services/printer/drivers/SunmiPrinter");
           const printedSunmi = await sunmiPrinterDriver.testPrint(kioskConfig);

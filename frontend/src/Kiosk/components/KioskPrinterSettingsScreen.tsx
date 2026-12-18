@@ -31,6 +31,7 @@ import {
 } from '@/src/services/printer/PrinterConfig';
 import { usbPrinterDriver } from '@/src/services/printer/drivers/UsbPrinter';
 import { sunmiPrinterDriver } from '@/src/services/printer/drivers/SunmiPrinter';
+import { iminPrinterDriver } from '@/src/services/printer/drivers/IminPrinter';
 
 interface Props {
   printerContext?: PrinterContext;
@@ -115,6 +116,9 @@ export const KioskPrinterSettingsScreen: React.FC<Props> = ({
     if (type === 'SUNMI') {
       updated.printerName = 'SUNMI Built-in Thermal Printer';
       updated.paperWidth = '58mm';
+    } else if (type === 'IMIN') {
+      updated.printerName = 'iMin Built-in Thermal Printer';
+      updated.paperWidth = '80mm';
     } else if (type === 'LAN') {
       updated.printerName = 'Network Thermal Printer';
       if (!updated.lanIp) updated.lanIp = '192.168.1.100';
@@ -152,6 +156,10 @@ export const KioskPrinterSettingsScreen: React.FC<Props> = ({
           setStatus('OFFLINE');
           setStatusMessage('Not a SUNMI device or AIDL service unavailable.');
         }
+      } else if (config.type === 'IMIN') {
+        const res = await iminPrinterDriver.connect(config);
+        setStatus(res.status);
+        setStatusMessage(res.errorMessage || 'iMin built-in printer ready');
       } else {
         const res = await printerService.connect(config);
         setStatus(res.status);
@@ -251,7 +259,7 @@ export const KioskPrinterSettingsScreen: React.FC<Props> = ({
               {isKiosk ? 'Kiosk Thermal Printer' : 'POS Thermal Printer'}
             </Text>
             <Text style={styles.headerSubtitle}>
-              SUNMI Built-in · LAN / Wi-Fi ESC/POS · USB Host Thermal
+              SUNMI · iMin Built-in · LAN / Wi-Fi ESC/POS · USB Host
             </Text>
           </View>
         </View>
@@ -302,6 +310,23 @@ export const KioskPrinterSettingsScreen: React.FC<Props> = ({
             </Text>
             <Text style={[styles.typeSub, config.type === 'SUNMI' && styles.typeSubActive]}>
               Built-in AIDL
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.typeButton, config.type === 'IMIN' && styles.typeButtonActive]}
+            onPress={() => handleTypeChange('IMIN')}
+          >
+            <Ionicons
+              name="print-outline"
+              size={24}
+              color={config.type === 'IMIN' ? '#fff' : '#64748B'}
+            />
+            <Text style={[styles.typeTitle, config.type === 'IMIN' && styles.typeTitleActive]}>
+              iMin
+            </Text>
+            <Text style={[styles.typeSub, config.type === 'IMIN' && styles.typeSubActive]}>
+              Built-in SDK
             </Text>
           </TouchableOpacity>
 
