@@ -88,6 +88,10 @@ export default function GeneralSettingsScreen() {
   const { settings, loading, fetchSettings, updateSettings } =
     useGeneralSettingsStore();
 
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<TextInput>(null);
+
   // Local setting states
   const [enableKOT, setEnableKOT] = useState(settings.enableKOT);
   const [enableKDS, setEnableKDS] = useState(settings.enableKDS);
@@ -719,6 +723,33 @@ export default function GeneralSettingsScreen() {
     },
   ];
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const filteredSections = normalizedQuery
+    ? sections
+        .map((section) => {
+          const sectionMatch = section.title
+            .toLowerCase()
+            .includes(normalizedQuery);
+          const matchingItems = sectionMatch
+            ? section.items
+            : section.items.filter(
+                (item) =>
+                  item.title.toLowerCase().includes(normalizedQuery) ||
+                  item.desc.toLowerCase().includes(normalizedQuery),
+              );
+          return { ...section, items: matchingItems };
+        })
+        .filter((section) => section.items.length > 0)
+    : sections;
+
+  const showKioskDisplaySection =
+    !normalizedQuery ||
+    "kiosk display".includes(normalizedQuery) ||
+    "kiosk favourites header name".includes(normalizedQuery) ||
+    "custom category title shown in kiosk for dishes marked as favourite".includes(
+      normalizedQuery,
+    );
+
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
       {/* Header */}
@@ -742,7 +773,75 @@ export default function GeneralSettingsScreen() {
             <Text style={styles.headerTitle}>General Settings</Text>
           </View>
         </View>
+        <TouchableOpacity
+          onPress={() => {
+            if (searchOpen) {
+              setSearchOpen(false);
+              setSearchQuery("");
+            } else {
+              setSearchOpen(true);
+              setTimeout(() => searchInputRef.current?.focus(), 60);
+            }
+          }}
+          style={[
+            styles.searchHeaderBtn,
+            searchOpen && styles.searchHeaderBtnActive,
+          ]}
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={searchOpen ? "close" : "search"}
+            size={20}
+            color={searchOpen ? Theme.primary : Theme.textPrimary}
+          />
+          {isTablet && (
+            <Text
+              style={[
+                styles.searchHeaderBtnText,
+                searchOpen && { color: Theme.primary },
+              ]}
+            >
+              {searchOpen ? "Close" : "Search"}
+            </Text>
+          )}
+        </TouchableOpacity>
       </View>
+
+      {searchOpen && (
+        <View style={styles.searchBarContainer}>
+          <View style={styles.searchInputWrap}>
+            <Ionicons
+              name="search"
+              size={18}
+              color={Theme.textSecondary}
+              style={{ marginRight: 8 }}
+            />
+            <TextInput
+              ref={searchInputRef}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder="Search settings by name, description, or section..."
+              placeholderTextColor="#9CA3AF"
+              style={styles.searchInput}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchQuery("")}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={18}
+                  color={Theme.textSecondary}
+                />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
 
       {/* Body Grid */}
       <ScrollView
@@ -750,7 +849,28 @@ export default function GeneralSettingsScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {sections.map((section, sIdx) => (
+        {filteredSections.length === 0 && !showKioskDisplaySection && (
+          <View style={styles.emptySearchState}>
+            <Ionicons
+              name="search-outline"
+              size={40}
+              color={Theme.textSecondary}
+            />
+            <Text style={styles.emptySearchTitle}>No settings found</Text>
+            <Text style={styles.emptySearchDesc}>
+              No settings match "{searchQuery.trim()}".
+            </Text>
+            <TouchableOpacity
+              onPress={() => setSearchQuery("")}
+              style={styles.clearSearchBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.clearSearchBtnText}>Clear Search</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {filteredSections.map((section, sIdx) => (
           <View key={sIdx} style={styles.sectionContainer}>
             <View style={styles.sectionHeader}>
               <Ionicons
@@ -805,6 +925,7 @@ export default function GeneralSettingsScreen() {
         ))}
 
         {/* Kiosk Display Settings */}
+        {showKioskDisplaySection && (
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeader}>
             <Ionicons name="tablet-portrait-outline" size={20} color={Theme.primary} />
@@ -851,6 +972,7 @@ export default function GeneralSettingsScreen() {
             </View>
           </View>
         </View>
+        )}
       </ScrollView>
 
       {/* Footer */}
@@ -1119,6 +1241,82 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E5E7EB",
     zIndex: 10,
+  },
+  searchHeaderBtn: {
+    position: "absolute",
+    right: 24,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    zIndex: 10,
+  },
+  searchHeaderBtnActive: {
+    borderColor: Theme.primary,
+    backgroundColor: "#FFF7ED",
+  },
+  searchHeaderBtnText: {
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    color: Theme.textPrimary,
+  },
+  searchBarContainer: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#E5E7EB",
+  },
+  searchInputWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F9FAFB",
+    borderWidth: 1,
+    borderColor: "#E5E7EB",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 14,
+    fontFamily: Fonts.medium,
+    color: Theme.textPrimary,
+    paddingVertical: 0,
+  },
+  emptySearchState: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 56,
+    gap: 8,
+  },
+  emptySearchTitle: {
+    fontSize: 16,
+    fontFamily: Fonts.bold,
+    color: Theme.textPrimary,
+    marginTop: 4,
+  },
+  emptySearchDesc: {
+    fontSize: 13,
+    fontFamily: Fonts.medium,
+    color: Theme.textSecondary,
+  },
+  clearSearchBtn: {
+    marginTop: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: Theme.primary,
+  },
+  clearSearchBtnText: {
+    fontSize: 13,
+    fontFamily: Fonts.bold,
+    color: "#FFFFFF",
   },
   headerTitleContainer: {
     alignItems: "center",
