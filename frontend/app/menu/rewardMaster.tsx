@@ -172,7 +172,7 @@ export default function RewardMasterScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace("/menu/settlement" as any);
+      router.replace("/(tabs)/category" as any);
     }
   };
 

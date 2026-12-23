@@ -759,7 +759,7 @@ export default function GeneralSettingsScreen() {
             if (router.canGoBack()) {
               router.back();
             } else {
-              router.replace("/menu/settlement" as any);
+              router.replace("/(tabs)/category" as any);
             }
           }}
           style={styles.backBtn}
@@ -983,7 +983,7 @@ export default function GeneralSettingsScreen() {
             if (router.canGoBack()) {
               router.back();
             } else {
-              router.replace("/menu/settlement" as any);
+              router.replace("/(tabs)/category" as any);
             }
           }}
           disabled={saving || loading}
