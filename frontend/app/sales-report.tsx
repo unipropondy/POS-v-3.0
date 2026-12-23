@@ -402,7 +402,9 @@ export default function SalesReport() {
   const [showChangePaymentModal, setShowChangePaymentModal] = useState(false);
   const [showVoidItemModal, setShowVoidItemModal] = useState(false);
   const [showVoidItemConfirm, setShowVoidItemConfirm] = useState(false);
-  const [selectedVoidItemIds, setSelectedVoidItemIds] = useState<string[]>([]);
+  const [selectedVoidQtyMap, setSelectedVoidQtyMap] = useState<
+    Record<string, number>
+  >({});
   const [itemToVoid, setItemToVoid] = useState<any>(null);
   const [showCancelOrderConfirm, setShowCancelOrderConfirm] = useState(false);
   const [cancellationReason, setCancellationReason] = useState("");
@@ -654,10 +656,10 @@ export default function SalesReport() {
   }, [activeBusinessDate]);
 
   useEffect(() => {
-    if (!showVoidItemModal) {
-      setSelectedVoidItemIds([]);
+    if (!showVoidItemModal && !showVoidItemConfirm) {
+      setSelectedVoidQtyMap({});
     }
-  }, [showVoidItemModal]);
+  }, [showVoidItemModal, showVoidItemConfirm]);
 
   useEffect(() => {
     if (!showChangePaymentModal) {
@@ -2141,7 +2143,7 @@ export default function SalesReport() {
   };
 
   const handleOrderPress = (order: any) => {
-    setSelectedVoidItemIds([]);
+    setSelectedVoidQtyMap({});
     setOrderDetails([]);
     setOrderPayments([]);
     setOrderRewards(null);
@@ -2225,19 +2227,90 @@ export default function SalesReport() {
     );
   };
 
-  const toggleVoidItemSelection = (id: string) => {
-    setSelectedVoidItemIds((prev) =>
-      prev.includes(id)
-        ? prev.filter((itemId) => itemId !== id)
-        : [...prev, id],
-    );
+  const getVoidRowKey = (item: any, idx: number) => {
+    if (item?.ID !== undefined && item?.ID !== null) return `row_${item.ID}`;
+    if (item?.OrderDetailId) return `od_${item.OrderDetailId}_${idx}`;
+    return `dish_${item?.DishId || "item"}_${idx}`;
   };
 
-  const runVoidItems = async (itemIds: string[]) => {
-    if (!selectedOrder || itemIds.length === 0) return;
-    const names = orderDetails
-      .filter((item) => itemIds.includes(item.OrderDetailId || item.DishId))
-      .map((item) => item.DishName)
+  const getItemEffectiveUnitPrice = (item: any) => {
+    if (item?.Status === "GUEST_MEAL" || item?.isGuestMeal) return 0;
+    const basePrice = Number(item?.Price || 0);
+    const discAmt = Number(item?.DiscountAmount || 0);
+    if (discAmt > 0) {
+      if (String(item?.DiscountType || "").toLowerCase() === "percentage") {
+        return Math.max(0, basePrice * (1 - discAmt / 100));
+      }
+      return Math.max(0, basePrice - discAmt);
+    }
+    return basePrice;
+  };
+
+  const formatVoidQtyLabel = (qty: number) => {
+    const rounded = Math.round(qty * 1000) / 1000;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+  };
+
+  const toggleVoidItemSelection = (key: string, maxQty: number) => {
+    if (maxQty <= 0) return;
+    setSelectedVoidQtyMap((prev) => {
+      const next = { ...prev };
+      if ((next[key] || 0) > 0) {
+        delete next[key];
+      } else {
+        next[key] = maxQty > 1 ? 1 : maxQty;
+      }
+      return next;
+    });
+  };
+
+  const updateVoidItemQty = (key: string, nextQty: number, maxQty: number) => {
+    const clamped = Math.min(maxQty, Math.round(nextQty * 1000) / 1000);
+    setSelectedVoidQtyMap((prev) => {
+      const next = { ...prev };
+      if (clamped <= 0 || !Number.isFinite(clamped)) {
+        delete next[key];
+      } else {
+        next[key] = clamped;
+      }
+      return next;
+    });
+  };
+
+  const activeVoidableItems = orderDetails.filter(
+    (item) => item.Status !== "VOIDED" && Number(item.Qty || 0) > 0,
+  );
+
+  const selectedVoidEntries = activeVoidableItems
+    .map((item, idx) => {
+      const key = getVoidRowKey(item, idx);
+      const maxQty = Number(item.Qty || 0);
+      const voidQty = Math.min(maxQty, Math.max(0, Number(selectedVoidQtyMap[key] || 0)));
+      const unitPrice = getItemEffectiveUnitPrice(item);
+      return {
+        key,
+        item,
+        maxQty,
+        voidQty,
+        unitPrice,
+        voidAmount: Math.round(voidQty * unitPrice * 100) / 100,
+      };
+    })
+    .filter((entry) => entry.voidQty > 0);
+
+  const totalSelectedVoidQty =
+    Math.round(
+      selectedVoidEntries.reduce((sum, e) => sum + e.voidQty, 0) * 1000,
+    ) / 1000;
+  const totalSelectedVoidAmount =
+    Math.round(
+      selectedVoidEntries.reduce((sum, e) => sum + e.voidAmount, 0) * 100,
+    ) / 100;
+
+  const runVoidItems = async (entriesSnapshot: typeof selectedVoidEntries) => {
+    if (!selectedOrder || entriesSnapshot.length === 0) return;
+    const names = entriesSnapshot
+      .map((e) => `${formatVoidQtyLabel(e.voidQty)}x ${e.item.DishName}`)
       .join(", ");
 
     promptPassword(
@@ -2248,12 +2321,19 @@ export default function SalesReport() {
         try {
           setShowVoidItemModal(false);
           setLoadingDetails(true);
+          const payloadItems = entriesSnapshot.map((e) => ({
+            detailRowId:
+              e.item.ID !== undefined && e.item.ID !== null ? e.item.ID : null,
+            orderDetailId: e.item.OrderDetailId || null,
+            dishId: e.item.DishId || null,
+            voidQty: e.voidQty,
+          }));
           const res = await fetch(
             `${API_URL}/api/sales/settlement/${selectedOrder.SettlementID}/void-item`,
             {
               method: "POST",
               headers: getTenantHeaders(),
-              body: JSON.stringify({ orderDetailIds: itemIds }),
+              body: JSON.stringify({ items: payloadItems }),
             },
           );
           const data = await res.json();
@@ -2278,7 +2358,7 @@ export default function SalesReport() {
           });
         } finally {
           setLoadingDetails(false);
-          setSelectedVoidItemIds([]);
+          setSelectedVoidQtyMap({});
         }
       },
     );
@@ -7430,25 +7510,46 @@ export default function SalesReport() {
                 tint="dark"
                 style={StyleSheet.absoluteFill}
               />
-              <View style={[styles.modalContent, { width: 360, padding: 20 }]}>
+              <View
+                style={[
+                  styles.modalContent,
+                  { width: 390, maxWidth: "92%", padding: 20 },
+                ]}
+              >
                 <View
                   style={{
                     flexDirection: "row",
                     justifyContent: "space-between",
                     alignItems: "center",
-                    marginBottom: 20,
+                    marginBottom: 16,
                   }}
                 >
-                  <Text
-                    style={{
-                      fontSize: 16,
-                      fontFamily: Fonts.black,
-                      color: Theme.textPrimary,
+                  <View>
+                    <Text
+                      style={{
+                        fontSize: 16,
+                        fontFamily: Fonts.black,
+                        color: Theme.textPrimary,
+                      }}
+                    >
+                      Select Items to Void
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 11,
+                        color: Theme.textSecondary,
+                        marginTop: 2,
+                      }}
+                    >
+                      Tap an item or use - / + to choose quantity
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setShowVoidItemModal(false);
+                      setSelectedVoidQtyMap({});
                     }}
                   >
-                    Select Items to Void
-                  </Text>
-                  <TouchableOpacity onPress={() => setShowVoidItemModal(false)}>
                     <Ionicons
                       name="close"
                       size={20}
@@ -7457,28 +7558,39 @@ export default function SalesReport() {
                   </TouchableOpacity>
                 </View>
 
-                <ScrollView style={{ maxHeight: 250 }}>
-                  {orderDetails
-                    .filter((item) => item.Status !== "VOIDED")
-                    .map((item) => {
-                      const itemId = item.OrderDetailId || item.DishId;
-                      const isSelected = selectedVoidItemIds.includes(itemId);
-                      return (
+                <ScrollView style={{ maxHeight: 300 }}>
+                  {activeVoidableItems.map((item, idx) => {
+                    const rowKey = getVoidRowKey(item, idx);
+                    const maxQty = Number(item.Qty || 0);
+                    const voidQty = Number(selectedVoidQtyMap[rowKey] || 0);
+                    const isSelected = voidQty > 0;
+                    const unitPrice = getItemEffectiveUnitPrice(item);
+                    const lineTotal = unitPrice * maxQty;
+                    const voidAmount = voidQty * unitPrice;
+
+                    return (
+                      <View
+                        key={rowKey}
+                        style={{
+                          paddingVertical: 10,
+                          paddingHorizontal: 10,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: isSelected
+                            ? Theme.primary
+                            : Theme.border + "30",
+                          backgroundColor: isSelected
+                            ? Theme.primary + "08"
+                            : "transparent",
+                          marginBottom: 8,
+                        }}
+                      >
                         <TouchableOpacity
-                          key={itemId}
-                          onPress={() => toggleVoidItemSelection(itemId)}
+                          onPress={() =>
+                            toggleVoidItemSelection(rowKey, maxQty)
+                          }
+                          activeOpacity={0.75}
                           style={{
-                            paddingVertical: 12,
-                            paddingHorizontal: 10,
-                            borderRadius: 8,
-                            borderWidth: 1,
-                            borderColor: isSelected
-                              ? Theme.primary
-                              : Theme.border + "30",
-                            backgroundColor: isSelected
-                              ? Theme.primary + "08"
-                              : "transparent",
-                            marginBottom: 8,
                             flexDirection: "row",
                             justifyContent: "space-between",
                             alignItems: "center",
@@ -7517,25 +7629,180 @@ export default function SalesReport() {
                                   marginTop: 2,
                                 }}
                               >
-                                Qty: {item.Qty} • Unit: $
-                                {(item.Price || 0).toFixed(2)}
+                                Qty: {formatVoidQtyLabel(maxQty)} • Unit: $
+                                {unitPrice.toFixed(2)}
                               </Text>
                             </View>
                           </View>
-                          <Text
+                          <View style={{ alignItems: "flex-end" }}>
+                            <Text
+                              style={{
+                                fontSize: 13,
+                                fontFamily: Fonts.black,
+                                color: isSelected
+                                  ? "#ef4444"
+                                  : Theme.textPrimary,
+                              }}
+                            >
+                              {isSelected
+                                ? `-$${voidAmount.toFixed(2)}`
+                                : `$${lineTotal.toFixed(2)}`}
+                            </Text>
+                            {isSelected && voidQty < maxQty && (
+                              <Text
+                                style={{
+                                  fontSize: 10,
+                                  color: Theme.textSecondary,
+                                }}
+                              >
+                                of ${lineTotal.toFixed(2)}
+                              </Text>
+                            )}
+                          </View>
+                        </TouchableOpacity>
+
+                        {(isSelected || maxQty > 1) && (
+                          <View
                             style={{
-                              fontSize: 13,
-                              fontFamily: Fonts.black,
-                              color: Theme.textPrimary,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              marginTop: 8,
+                              paddingTop: 8,
+                              borderTopWidth: 1,
+                              borderTopColor: Theme.border + "20",
                             }}
                           >
-                            ${((item.Price || 0) * (item.Qty || 1)).toFixed(2)}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  {orderDetails.filter((item) => item.Status !== "VOIDED")
-                    .length === 0 && (
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontFamily: Fonts.bold,
+                                color: Theme.textSecondary,
+                              }}
+                            >
+                              Void Qty
+                            </Text>
+                            <View
+                              style={{
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: 6,
+                              }}
+                            >
+                              <TouchableOpacity
+                                onPress={() =>
+                                  updateVoidItemQty(
+                                    rowKey,
+                                    voidQty <= 1 ? 0 : voidQty - 1,
+                                    maxQty,
+                                  )
+                                }
+                                disabled={voidQty <= 0}
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 7,
+                                  borderWidth: 1,
+                                  borderColor: Theme.border + "50",
+                                  backgroundColor:
+                                    voidQty > 0 ? "#fff" : "#f3f4f6",
+                                  justifyContent: "center",
+                                  alignItems: "center",
+                                  opacity: voidQty > 0 ? 1 : 0.45,
+                                }}
+                              >
+                                <Ionicons
+                                  name="remove"
+                                  size={16}
+                                  color={Theme.textPrimary}
+                                />
+                              </TouchableOpacity>
+
+                              <Text
+                                style={{
+                                  minWidth: 38,
+                                  textAlign: "center",
+                                  fontSize: 13,
+                                  fontFamily: Fonts.black,
+                                  color: isSelected
+                                    ? "#ef4444"
+                                    : Theme.textSecondary,
+                                }}
+                              >
+                                {formatVoidQtyLabel(voidQty)}/{formatVoidQtyLabel(maxQty)}
+                              </Text>
+
+                              <TouchableOpacity
+                                onPress={() =>
+                                  updateVoidItemQty(
+                                    rowKey,
+                                    voidQty === 0
+                                      ? Math.min(maxQty, 1)
+                                      : Math.min(maxQty, voidQty + 1),
+                                    maxQty,
+                                  )
+                                }
+                                disabled={voidQty >= maxQty}
+                                style={{
+                                  width: 28,
+                                  height: 28,
+                                  borderRadius: 7,
+                                  borderWidth: 1,
+                                  borderColor: Theme.primary + "60",
+                                  backgroundColor:
+                                    voidQty < maxQty
+                                      ? Theme.primary + "12"
+                                      : "#f3f4f6",
+                                  justifyContent: "center",
+                                  alignItems: "center",
+                                  opacity: voidQty < maxQty ? 1 : 0.45,
+                                }}
+                              >
+                                <Ionicons
+                                  name="add"
+                                  size={16}
+                                  color={
+                                    voidQty < maxQty
+                                      ? Theme.primary
+                                      : Theme.textSecondary
+                                  }
+                                />
+                              </TouchableOpacity>
+
+                              {maxQty > 1 && voidQty < maxQty && (
+                                <TouchableOpacity
+                                  onPress={() =>
+                                    updateVoidItemQty(rowKey, maxQty, maxQty)
+                                  }
+                                  style={{
+                                    paddingHorizontal: 8,
+                                    height: 28,
+                                    borderRadius: 7,
+                                    backgroundColor: "#ef444415",
+                                    borderWidth: 1,
+                                    borderColor: "#ef444440",
+                                    justifyContent: "center",
+                                    alignItems: "center",
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      fontSize: 11,
+                                      fontFamily: Fonts.bold,
+                                      color: "#ef4444",
+                                    }}
+                                  >
+                                    ALL
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
+                            </View>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                  {activeVoidableItems.length === 0 && (
                     <Text
                       style={{
                         textAlign: "center",
@@ -7548,7 +7815,7 @@ export default function SalesReport() {
                   )}
                 </ScrollView>
 
-                {selectedVoidItemIds.length > 0 && (
+                {selectedVoidEntries.length > 0 && (
                   <TouchableOpacity
                     onPress={() => {
                       setShowVoidItemConfirm(true);
@@ -7568,7 +7835,7 @@ export default function SalesReport() {
                         fontFamily: Fonts.black,
                       }}
                     >
-                      VOID SELECTED ({selectedVoidItemIds.length})
+                      VOID SELECTED ({formatVoidQtyLabel(totalSelectedVoidQty)} QTY • ${totalSelectedVoidAmount.toFixed(2)})
                     </Text>
                   </TouchableOpacity>
                 )}
@@ -7584,7 +7851,7 @@ export default function SalesReport() {
                 tint="dark"
                 style={StyleSheet.absoluteFill}
               />
-              <View style={[styles.modalContent, { width: 340, padding: 20 }]}>
+              <View style={[styles.modalContent, { width: 350, maxWidth: "90%", padding: 20 }]}>
                 <Text
                   style={{
                     fontSize: 16,
@@ -7600,12 +7867,35 @@ export default function SalesReport() {
                     fontSize: 13,
                     fontFamily: Fonts.bold,
                     color: Theme.textSecondary,
-                    marginBottom: 20,
+                    marginBottom: 10,
                   }}
                 >
-                  Are you sure you want to void the {selectedVoidItemIds.length}{" "}
-                  selected item(s)? This action requires supervisor credentials.
+                  Are you sure you want to void the following item(s)? This
+                  action requires supervisor credentials.
                 </Text>
+                <View
+                  style={{
+                    backgroundColor: "#fef2f2",
+                    borderRadius: 8,
+                    padding: 10,
+                    marginBottom: 16,
+                    gap: 4,
+                  }}
+                >
+                  {selectedVoidEntries.map((entry) => (
+                    <Text
+                      key={entry.key}
+                      style={{
+                        fontSize: 12,
+                        fontFamily: Fonts.bold,
+                        color: "#991b1b",
+                      }}
+                    >
+                      • {formatVoidQtyLabel(entry.voidQty)}x{" "}
+                      {entry.item.DishName} (-${entry.voidAmount.toFixed(2)})
+                    </Text>
+                  ))}
+                </View>
 
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <TouchableOpacity
@@ -7621,8 +7911,9 @@ export default function SalesReport() {
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={() => {
+                      const snapshot = [...selectedVoidEntries];
                       setShowVoidItemConfirm(false);
-                      runVoidItems(selectedVoidItemIds);
+                      runVoidItems(snapshot);
                     }}
                     style={{
                       flex: 1,

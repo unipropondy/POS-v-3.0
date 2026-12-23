@@ -6396,64 +6396,232 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
 router.post("/settlement/:id/void-item", async (req, res) => {
   try {
     const settlementId = req.params.id;
-    const { orderDetailId, orderDetailIds } = req.body;
-    const idsToVoid = orderDetailIds || (orderDetailId ? [orderDetailId] : []);
-    if (idsToVoid.length === 0) {
+    const { orderDetailId, orderDetailIds, items: requestedItemsPayload } = req.body;
+
+    // Normalize into per-item void requests (supports new `items: [{ detailRowId, orderDetailId, dishId, voidQty }]` and legacy `orderDetailId(s)`)
+    let requestedEntries = [];
+    if (Array.isArray(requestedItemsPayload) && requestedItemsPayload.length > 0) {
+      requestedEntries = requestedItemsPayload
+        .map((entry) => ({
+          detailRowId:
+            entry?.detailRowId !== undefined && entry?.detailRowId !== null && entry?.detailRowId !== ""
+              ? Number(entry.detailRowId)
+              : null,
+          matchId: entry?.orderDetailId || entry?.dishId || entry?.id || null,
+          requestedQty:
+            entry?.voidQty !== undefined && entry?.voidQty !== null && entry?.voidQty !== ""
+              ? Number(entry.voidQty)
+              : null,
+        }))
+        .filter((e) => Number.isFinite(e.detailRowId) || e.matchId);
+    } else {
+      const idsToVoid = orderDetailIds || (orderDetailId ? [orderDetailId] : []);
+      requestedEntries = (Array.isArray(idsToVoid) ? idsToVoid : [idsToVoid])
+        .filter(Boolean)
+        .map((id) => ({
+          detailRowId: null,
+          matchId: id,
+          requestedQty: null,
+        }));
+    }
+
+    if (requestedEntries.length === 0) {
       return res
         .status(400)
-        .json({ error: "orderDetailId or orderDetailIds is required" });
+        .json({ error: "items, orderDetailId, or orderDetailIds is required" });
+    }
+
+    for (const entry of requestedEntries) {
+      if (entry.requestedQty !== null && (!Number.isFinite(entry.requestedQty) || entry.requestedQty <= 0)) {
+        return res
+          .status(400)
+          .json({ error: "voidQty must be greater than 0" });
+      }
     }
 
     const pool = await poolPromise;
-
-    // Check item details
-    const itemQuery = await pool
-      .request()
-      .input("Sid", sql.UniqueIdentifier, settlementId).query(`
-        SELECT OrderDetailId, DishId, Qty, Price, Status FROM SettlementItemDetail 
-        WHERE SettlementID = @Sid AND Status <> 'VOIDED'
-      `);
-
-    const matchingItems = itemQuery.recordset.filter(
-      (item) =>
-        idsToVoid.includes(item.OrderDetailId) ||
-        idsToVoid.includes(item.DishId),
-    );
-
-    if (matchingItems.length === 0) {
-      return res
-        .status(404)
-        .json({ error: "No matching active items found in order" });
-    }
-
-    let totalQty = 0;
-    let totalVoidAmount = 0;
-    for (const item of matchingItems) {
-      totalQty += Number(item.Qty || 0);
-      totalVoidAmount += Number(item.Qty || 0) * Number(item.Price || 0);
-    }
-
     const transaction = new sql.Transaction(pool);
     await transaction.begin();
 
     try {
-      // 1. Update SettlementItemDetail Status for matching items
-      for (const item of matchingItems) {
-        const itemId = item.OrderDetailId || item.DishId;
-        await transaction
-          .request()
-          .input("Sid", sql.UniqueIdentifier, settlementId)
-          .input("Odid", sql.NVarChar(100), itemId).query(`
-            UPDATE SettlementItemDetail SET Status = 'VOIDED' 
-            WHERE SettlementID = @Sid AND (OrderDetailId = @Odid OR DishId = @Odid)
-          `);
+      // Lock and read active settlement items inside transaction so concurrent voids cannot race
+      const itemQuery = await transaction
+        .request()
+        .input("Sid", sql.UniqueIdentifier, settlementId).query(`
+          SELECT ID, SettlementID, DishId, DishGroupId, SubCategoryId, CategoryId,
+                 DishName, SongName, Qty, Price, OrderDateTime, CategoryName, SubCategoryName,
+                 DiscountAmount, DiscountType, Status, Spicy, Salt, Oil, Sugar,
+                 OrderDetailId, ComboDetailsJSON, start_date
+          FROM SettlementItemDetail WITH (UPDLOCK)
+          WHERE SettlementID = @Sid AND ISNULL(Status, '') <> 'VOIDED'
+        `);
+
+      const activeRows = itemQuery.recordset || [];
+      const usedRowIndices = new Set();
+      const voidOperations = [];
+
+      for (const entry of requestedEntries) {
+        let matchedIdx = -1;
+        if (entry.detailRowId !== null && Number.isFinite(entry.detailRowId)) {
+          matchedIdx = activeRows.findIndex(
+            (row, idx) => !usedRowIndices.has(idx) && Number(row.ID) === entry.detailRowId
+          );
+        }
+        if (matchedIdx === -1 && entry.matchId) {
+          const targetId = String(entry.matchId).trim().toLowerCase();
+          matchedIdx = activeRows.findIndex(
+            (row, idx) =>
+              !usedRowIndices.has(idx) &&
+              (String(row.OrderDetailId || "").trim().toLowerCase() === targetId ||
+                String(row.DishId || "").trim().toLowerCase() === targetId ||
+                String(row.ID || "").trim().toLowerCase() === targetId)
+          );
+        }
+
+        if (matchedIdx === -1) continue;
+        usedRowIndices.add(matchedIdx);
+
+        const row = activeRows[matchedIdx];
+        const currentQty = Number(row.Qty || 0);
+        if (currentQty <= 0) continue;
+
+        let voidQty = entry.requestedQty !== null ? entry.requestedQty : currentQty;
+        if (voidQty > currentQty + 0.001) {
+          const err = new Error(
+            `Requested void quantity (${voidQty}) exceeds available quantity (${currentQty}) for ${row.DishName || "item"}`
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+        voidQty = Math.min(currentQty, Math.round(voidQty * 1000) / 1000);
+        const remainingQty = Math.max(0, Math.round((currentQty - voidQty) * 1000) / 1000);
+        const isPartial = remainingQty >= 0.001;
+
+        // Calculate net unit price (respecting GUEST_MEAL and item-level discounts)
+        let effectiveUnitPrice = Number(row.Price || 0);
+        if (String(row.Status || "").toUpperCase() === "GUEST_MEAL") {
+          effectiveUnitPrice = 0;
+        } else if (Number(row.DiscountAmount || 0) > 0) {
+          const discAmt = Number(row.DiscountAmount);
+          if (String(row.DiscountType || "").toLowerCase() === "percentage") {
+            effectiveUnitPrice = Math.max(0, effectiveUnitPrice * (1 - discAmt / 100));
+          } else {
+            effectiveUnitPrice = Math.max(0, effectiveUnitPrice - discAmt);
+          }
+        }
+
+        const lineVoidAmount = Math.round(voidQty * effectiveUnitPrice * 100) / 100;
+        voidOperations.push({ row, voidQty, remainingQty, isPartial, lineVoidAmount });
+      }
+
+      if (voidOperations.length === 0) {
+        await transaction.rollback();
+        return res
+          .status(404)
+          .json({ error: "No matching active items found in order" });
+      }
+
+      let totalQty = 0;
+      let totalVoidAmount = 0;
+      for (const op of voidOperations) {
+        totalQty += op.voidQty;
+        totalVoidAmount += op.lineVoidAmount;
+      }
+      totalQty = Math.round(totalQty * 1000) / 1000;
+      totalVoidAmount = Math.round(totalVoidAmount * 100) / 100;
+
+      // 1. Update SettlementItemDetail rows (full void marks row VOIDED; partial void splits remaining Qty + inserts VOIDED portion)
+      for (const op of voidOperations) {
+        const { row, voidQty, remainingQty, isPartial } = op;
+        const hasIdentityId = row.ID !== undefined && row.ID !== null;
+        const fallbackId = row.OrderDetailId || row.DishId;
+
+        if (!isPartial) {
+          if (hasIdentityId) {
+            await transaction
+              .request()
+              .input("Sid", sql.UniqueIdentifier, settlementId)
+              .input("RowId", sql.Int, Number(row.ID)).query(`
+                UPDATE SettlementItemDetail SET Status = 'VOIDED'
+                WHERE SettlementID = @Sid AND ID = @RowId
+              `);
+          } else {
+            await transaction
+              .request()
+              .input("Sid", sql.UniqueIdentifier, settlementId)
+              .input("Odid", sql.NVarChar(100), String(fallbackId)).query(`
+                UPDATE SettlementItemDetail SET Status = 'VOIDED'
+                WHERE SettlementID = @Sid AND (OrderDetailId = @Odid OR DishId = @Odid)
+              `);
+          }
+        } else {
+          // Reduce active row quantity
+          if (hasIdentityId) {
+            await transaction
+              .request()
+              .input("Sid", sql.UniqueIdentifier, settlementId)
+              .input("RowId", sql.Int, Number(row.ID))
+              .input("RemainingQty", sql.Decimal(18, 3), remainingQty).query(`
+                UPDATE SettlementItemDetail SET Qty = @RemainingQty
+                WHERE SettlementID = @Sid AND ID = @RowId
+              `);
+          } else {
+            await transaction
+              .request()
+              .input("Sid", sql.UniqueIdentifier, settlementId)
+              .input("Odid", sql.NVarChar(100), String(fallbackId))
+              .input("RemainingQty", sql.Decimal(18, 3), remainingQty).query(`
+                UPDATE SettlementItemDetail SET Qty = @RemainingQty
+                WHERE SettlementID = @Sid AND (OrderDetailId = @Odid OR DishId = @Odid) AND ISNULL(Status, '') <> 'VOIDED'
+              `);
+          }
+
+          // Insert split voided record for reporting & history
+          await transaction
+            .request()
+            .input("Sid", sql.UniqueIdentifier, settlementId)
+            .input("DishId", sql.UniqueIdentifier, toGuidOrNull(row.DishId))
+            .input("DishGroupId", sql.UniqueIdentifier, toGuidOrNull(row.DishGroupId))
+            .input("SubCategoryId", sql.UniqueIdentifier, toGuidOrNull(row.SubCategoryId))
+            .input("CategoryId", sql.UniqueIdentifier, toGuidOrNull(row.CategoryId))
+            .input("DishName", sql.NVarChar(255), row.DishName || "Unknown")
+            .input("SongName", sql.NVarChar(255), row.SongName || "")
+            .input("VoidQty", sql.Decimal(18, 3), voidQty)
+            .input("Price", sql.Decimal(18, 2), Number(row.Price || 0))
+            .input("OrderDateTime", sql.DateTime, row.OrderDateTime || new Date())
+            .input("CategoryName", sql.NVarChar(255), row.CategoryName || null)
+            .input("SubCategoryName", sql.NVarChar(255), row.SubCategoryName || null)
+            .input("DiscountAmount", sql.Decimal(18, 2), row.DiscountAmount !== null && row.DiscountAmount !== undefined ? Number(row.DiscountAmount) : null)
+            .input("DiscountType", sql.NVarChar(50), row.DiscountType || null)
+            .input("Spicy", sql.NVarChar(50), row.Spicy || "")
+            .input("Salt", sql.NVarChar(50), row.Salt || "")
+            .input("Oil", sql.NVarChar(50), row.Oil || "")
+            .input("Sugar", sql.NVarChar(50), row.Sugar || "")
+            .input("OrderDetailId", sql.UniqueIdentifier, toGuidOrNull(row.OrderDetailId))
+            .input("ComboDetailsJSON", sql.NVarChar(sql.MAX), row.ComboDetailsJSON || null)
+            .input("StartDate", sql.Date, row.start_date || null)
+            .query(`
+              INSERT INTO SettlementItemDetail (
+                SettlementID, DishId, DishGroupId, SubCategoryId, CategoryId,
+                DishName, SongName, Qty, Price, OrderDateTime,
+                CategoryName, SubCategoryName, DiscountAmount, DiscountType, Status,
+                Spicy, Salt, Oil, Sugar, OrderDetailId, ComboDetailsJSON, start_date
+              )
+              VALUES (
+                @Sid, @DishId, @DishGroupId, @SubCategoryId, @CategoryId,
+                @DishName, @SongName, @VoidQty, @Price, @OrderDateTime,
+                @CategoryName, @SubCategoryName, @DiscountAmount, @DiscountType, 'VOIDED',
+                @Spicy, @Salt, @Oil, @Sugar, @OrderDetailId, @ComboDetailsJSON, @StartDate
+              )
+            `);
+        }
       }
 
       // 2. Update SettlementHeader VoidItemQty, VoidItemAmount, SubTotal, SysAmount, ManualAmount
       await transaction
         .request()
         .input("Sid", sql.UniqueIdentifier, settlementId)
-        .input("Qty", sql.Int, totalQty)
+        .input("Qty", Number.isInteger(totalQty) ? sql.Int : sql.Decimal(18, 3), totalQty)
         .input("Amount", sql.Decimal(18, 2), totalVoidAmount).query(`
           UPDATE SettlementHeader 
           SET VoidItemQty = ISNULL(VoidItemQty, 0) + @Qty,
@@ -6505,7 +6673,12 @@ router.post("/settlement/:id/void-item", async (req, res) => {
         `);
 
       await transaction.commit();
-      res.json({ success: true, message: "Items voided successfully" });
+      res.json({
+        success: true,
+        message: "Items voided successfully",
+        voidedQty: totalQty,
+        voidedAmount: totalVoidAmount,
+      });
     } catch (txErr) {
       await transaction.rollback();
       if (txErr?.statusCode === 400) {
