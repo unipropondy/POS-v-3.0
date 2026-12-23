@@ -158,19 +158,19 @@ router.get("/payment/:terminal/:userId", async (req, res) => {
         ${creditUserFilter}
     `);
 
-    // Non-cash credit settlements directly from PaymentTransactionDetails (ReferenceType='MEMBER')
+    // Non-cash credit settlements from CustomerCreditTransactions (aligned by business start_date)
     const ledgerResult = await request.query(`
       SELECT
-        pm.PayMode AS PaymodeName,
-        ISNULL(SUM(ptd.Amount), 0) AS Amount,
+        UPPER(LTRIM(RTRIM(ISNULL(cct.PaymentMethod, 'CARD')))) AS PaymodeName,
+        ISNULL(SUM(cct.PaidAmount), 0) AS Amount,
         COUNT(*) AS PayCount
-      FROM PaymentTransactionDetails ptd
-      INNER JOIN Paymode pm ON ptd.PayModeId = pm.Position
-      WHERE ptd.ReferenceType = 'MEMBER'
-        AND UPPER(pm.PayMode) NOT LIKE '%CASH%'
-        AND ${ptdDateFilter}
-        ${ptdUserFilter}
-      GROUP BY pm.PayMode
+      FROM CustomerCreditTransactions cct
+      WHERE cct.TransactionType = 'PAYMENT'
+        AND ISNULL(cct.CustomerType, 'CREDIT') = 'CREDIT'
+        AND UPPER(LTRIM(RTRIM(ISNULL(cct.PaymentMethod, '')))) NOT LIKE '%CASH%'
+        AND ${cctBizDateFilter.replace('start_date', 'cct.start_date')}
+        ${creditUserFilter}
+      GROUP BY UPPER(LTRIM(RTRIM(ISNULL(cct.PaymentMethod, 'CARD'))))
     `);
 
     // Cash credit settlements: CCT PAYMENT rows with CASH paymentMethod

@@ -549,7 +549,9 @@ export default function PaymentScreen() {
     if (isFocused) {
       settlementInitiatedRef.current = false;
       passiveSettlementHandledOrderRef.current = "";
-      const sessionScopeKey = `${cacheKey}:${displayOrderId || "NEW"}`;
+      const sessionScopeKey = isLedgerCollection
+        ? `ledger:${memberId}:${collectAmount || 0}:${String(params.allocations || "")}`
+        : `${cacheKey}:${displayOrderId || "NEW"}`;
       if (!checkoutSessionMapRef.current[sessionScopeKey]) {
         let persistedKey: string | null = null;
         try {
@@ -1821,7 +1823,9 @@ export default function PaymentScreen() {
     if (processing && !bypassProcessingCheck) return;
     setProcessing(true);
     if (isLedgerCollection) {
-      const selectedMode = paymentMethods.find((m) => m.payMode === method);
+      const selectedMode = paymentMethods.find(
+        (m) => m.payMode.trim().toUpperCase() === method.trim().toUpperCase(),
+      );
       const payModeId = selectedMode ? selectedMode.position || 1 : 1;
       const finalPayments = payments
         ? payments.map((p) => ({
@@ -1866,6 +1870,13 @@ export default function PaymentScreen() {
 
         const result = await response.json();
         if (result.success) {
+          const ledgerScopeKey = `ledger:${memberId}:${collectAmount || 0}:${String(params.allocations || "")}`;
+          delete checkoutSessionMapRef.current[ledgerScopeKey];
+          try {
+            if (typeof sessionStorage !== "undefined") {
+              sessionStorage.removeItem(`pos_pay_req:${ledgerScopeKey}`);
+            }
+          } catch (_) {}
           router.replace({
             pathname: "/payment_success" as any,
             params: {
@@ -2071,7 +2082,9 @@ export default function PaymentScreen() {
           clearPendingYeahPay(cacheKey);
           delete ongoingPayments[cacheKey];
         }
-        const sessionScopeKey = `${cacheKey}:${displayOrderId || "NEW"}`;
+        const sessionScopeKey = isLedgerCollection
+        ? `ledger:${memberId}:${collectAmount || 0}:${String(params.allocations || "")}`
+        : `${cacheKey}:${displayOrderId || "NEW"}`;
         delete checkoutSessionMapRef.current[sessionScopeKey];
         try {
           if (typeof sessionStorage !== "undefined") {
@@ -2183,7 +2196,9 @@ export default function PaymentScreen() {
           result?.state !== "UNKNOWN" &&
           result?.state !== "IN_PROGRESS"
         ) {
-          const sessionScopeKey = `${cacheKey}:${displayOrderId || "NEW"}`;
+          const sessionScopeKey = isLedgerCollection
+        ? `ledger:${memberId}:${collectAmount || 0}:${String(params.allocations || "")}`
+        : `${cacheKey}:${displayOrderId || "NEW"}`;
           delete checkoutSessionMapRef.current[sessionScopeKey];
           try {
             if (typeof sessionStorage !== "undefined") {
