@@ -708,9 +708,35 @@ export default function SalesReport() {
     }, [selectedDate, selectedFilter, rangeStart, rangeEnd, user?.companyCode]),
   );
 
+  const isGatewayPayMode = (mode?: string | null) =>
+    String(mode || "").trim().toUpperCase().includes("YEAHPAY");
+
+  const getChangeablePayModes = (): string[] => {
+    const activeModes = dbPaymentModes
+      .filter(
+        (m: any) =>
+          m?.active !== false &&
+          m?.Active !== false &&
+          m?.Active !== 0 &&
+          m?.isActive !== false,
+      )
+      .map((m: any) =>
+        String(m.payMode || m.PayMode || "")
+          .toUpperCase()
+          .trim(),
+      )
+      .filter((mode: string) => mode.length > 0 && !isGatewayPayMode(mode));
+
+    const displayModes =
+      activeModes.length > 0
+        ? activeModes
+        : ["CASH", "CARD", "NETS", "PAYNOW", "MEMBER", "CREDIT"];
+    return Array.from(new Set(displayModes));
+  };
+
   const fetchPaymentMethods = async () => {
     try {
-      const res = await fetch(`${API_URL}/api/sales/payment-methods`, {
+      const res = await fetch(`${API_URL}/api/sales/payment-methods?fresh=1`, {
         headers: getTenantHeaders(),
       });
       const data = await res.json();
@@ -5631,9 +5657,11 @@ export default function SalesReport() {
                         color: Theme.textPrimary,
                       }}
                     >
-                      {String(selectedOrder.PayMode || "")
-                        .toUpperCase()
-                        .includes("MEMBER")
+                      {selectedOrder.CustomerType === "MEMBER" ||
+                      (!selectedOrder.CustomerType &&
+                        String(selectedOrder.PayMode || "")
+                          .toUpperCase()
+                          .includes("MEMBER"))
                         ? "Member"
                         : "Credit Customer"}
                       : {selectedOrder.CustomerName}
@@ -6443,10 +6471,23 @@ export default function SalesReport() {
 
                 <TouchableOpacity
                   onPress={() => {
-                    setShowSettingsMenu(false);
                     const currentMode = (selectedOrder?.PayMode || "")
                       .toUpperCase()
                       .trim();
+                    const hasGatewayPayment =
+                      isGatewayPayMode(currentMode) ||
+                      orderPayments.some((p: any) =>
+                        isGatewayPayMode(p.Paymode || p.PayMode),
+                      );
+                    if (hasGatewayPayment) {
+                      setShowSettingsMenu(false);
+                      showToast({
+                        type: "error",
+                        message: "YeahPay / gateway payments cannot be changed.",
+                      });
+                      return;
+                    }
+                    setShowSettingsMenu(false);
                     setSelectedGridMode(currentMode);
                     const isSplit = currentMode === "SPLIT";
                     setIsSplitMode(isSplit);
@@ -6698,28 +6739,7 @@ export default function SalesReport() {
                           paddingBottom: 5,
                         }}
                       >
-                        {(() => {
-                          const activeModes = dbPaymentModes
-                            .map((m: any) =>
-                              (m.payMode || m.PayMode || "")
-                                .toUpperCase()
-                                .trim(),
-                            )
-                            .filter((mode: string) => mode.length > 0);
-                          const displayModes =
-                            activeModes.length > 0
-                              ? activeModes
-                              : [
-                                  "CASH",
-                                  "CARD",
-                                  "NETS",
-                                  "PAYNOW",
-                                  "MEMBER",
-                                  "CREDIT",
-                                ];
-                          const uniqueModes = Array.from(new Set(displayModes));
-
-                          return uniqueModes.map((mode) => {
+                        {getChangeablePayModes().map((mode) => {
                             const isSelected = selectedGridMode === mode;
                             return (
                               <TouchableOpacity
@@ -6753,8 +6773,7 @@ export default function SalesReport() {
                                 </Text>
                               </TouchableOpacity>
                             );
-                          });
-                        })()}
+                          })}
                       </View>
                     </ScrollView>
 
@@ -6811,25 +6830,7 @@ export default function SalesReport() {
                     >
                       {changePaymentSplits.map((split, idx) => {
                         const nextMode = () => {
-                          const activeModes = dbPaymentModes
-                            .map((m: any) =>
-                              (m.payMode || m.PayMode || "")
-                                .toUpperCase()
-                                .trim(),
-                            )
-                            .filter((mode: string) => mode.length > 0);
-                          const displayModes =
-                            activeModes.length > 0
-                              ? activeModes
-                              : [
-                                  "CASH",
-                                  "CARD",
-                                  "NETS",
-                                  "PAYNOW",
-                                  "MEMBER",
-                                  "CREDIT",
-                                ];
-                          const modes = Array.from(new Set(displayModes));
+                          const modes = getChangeablePayModes();
 
                           const currentIdx = modes.indexOf(split.payMode);
                           const next =
@@ -7379,7 +7380,7 @@ export default function SalesReport() {
                           pendingPayMode || "",
                           pendingSplits || undefined,
                           mId || undefined,
-                          chosenCredit.CustomerId,
+                          chosenCredit.CustomerId || chosenCredit.MemberId,
                         );
                       } else {
                         // Fallback for single modes

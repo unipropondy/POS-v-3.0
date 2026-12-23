@@ -891,13 +891,39 @@ router.get("/settlement/:id", async (req, res) => {
     const pool = await poolPromise;
     const orderId = req.params.id;
 
-    // Fetch the header
-    const headerResult = await pool
-      .request()
-      .input("OrderId", sql.UniqueIdentifier, orderId)
-      .query(
-        "SELECT TOP 1 * FROM SettlementHeader WHERE OrderId = @OrderId OR SettlementID = @OrderId",
+    // Fetch the header with CustomerName / CustomerType
+    const isGuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        orderId,
       );
+    const headerReq = pool.request();
+    let whereClause;
+    if (isGuid) {
+      headerReq.input("OrderId", sql.UniqueIdentifier, orderId);
+      whereClause = "sh.SettlementID = @OrderId";
+    } else {
+      headerReq.input("OrderIdInt", sql.Int, parseInt(orderId, 10) || 0);
+      whereClause = "sh.OrderId = @OrderIdInt";
+    }
+    const headerResult = await headerReq.query(`
+        SELECT TOP 1
+          sh.*,
+          COALESCE(mm.Name, ccm.Name, mm_sale.Name, ccm_sale.Name) AS CustomerName,
+          COALESCE(mm.Phone, ccm.Phone, mm_sale.Phone, ccm_sale.Phone) AS CustomerPhone,
+          CASE
+            WHEN mm.MemberId IS NOT NULL OR mm_sale.MemberId IS NOT NULL THEN 'MEMBER'
+            WHEN ccm.CustomerId IS NOT NULL OR ccm_sale.CustomerId IS NOT NULL THEN 'CREDIT'
+            ELSE NULL
+          END AS CustomerType
+        FROM SettlementHeader sh
+        LEFT JOIN CustomerCreditTransactions cct_sale
+          ON sh.SettlementID = cct_sale.SettlementId AND cct_sale.TransactionType = 'CREDIT_SALE'
+        LEFT JOIN MemberMaster mm ON sh.MemberId = mm.MemberId
+        LEFT JOIN CreditCustomerMaster ccm ON sh.MemberId = ccm.CustomerId
+        LEFT JOIN MemberMaster mm_sale ON cct_sale.MemberId = mm_sale.MemberId
+        LEFT JOIN CreditCustomerMaster ccm_sale ON cct_sale.MemberId = ccm_sale.CustomerId
+        WHERE ${whereClause}
+      `);
 
     let header;
     let items = [];
@@ -5779,6 +5805,9 @@ async function logLoyaltyVisitAsync(
       );
     } catch (txErr) {
       await transaction.rollback();
+      if (txErr?.statusCode === 400) {
+        return res.status(400).json({ error: txErr.message });
+      }
       throw txErr;
     }
   } catch (err) {
@@ -5824,6 +5853,7 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
     let oldMemberId = null;
     let BillNo = "LEDGER_PAY";
     let OrderId = null;
+    let oldHeaderPayMode = "";
     let isLedger = false;
 
     if (shRes.recordset.length === 0) {
@@ -5846,6 +5876,7 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
       totalBillAmount = Number(ledger.PaidAmount || 0);
       CreatedBy = ledger.CreatedBy;
       oldMemberId = ledger.MemberId;
+      oldHeaderPayMode = ledger.PaymentMethod || "";
       BillNo = ledger.Remarks || "LEDGER_PAY";
     } else {
       const row = shRes.recordset[0];
@@ -5858,15 +5889,26 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
       OrderId = row.OrderId;
     }
 
+    const isGatewayPaymode = (modeName) =>
+      String(modeName || "").trim().toUpperCase().includes("YEAHPAY");
+
+    if (isGatewayPaymode(oldHeaderPayMode)) {
+      return res.status(400).json({
+        error: "YeahPay / gateway payments cannot be changed.",
+      });
+    }
+
     let finalSplits = splits;
     if (!finalSplits && payMode) {
       finalSplits = [{ payMode, amount: totalBillAmount }];
     }
 
-    // Resolve paymodes from Paymode table
+    // Resolve active paymodes from Paymode table
     const pmResult = await pool
       .request()
-      .query(`SELECT Position, PayMode, Description FROM [dbo].[Paymode]`);
+      .query(
+        `SELECT Position, PayMode, Description FROM [dbo].[Paymode] WHERE ISNULL(Active, 1) = 1`,
+      );
     const activePaymodes = pmResult.recordset;
 
     const validatedSplits = [];
@@ -5884,7 +5926,12 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
       if (!pm) {
         return res
           .status(400)
-          .json({ error: `Invalid payment mode: ${split.payMode}` });
+          .json({ error: `Invalid or inactive payment mode: ${split.payMode}` });
+      }
+      if (isGatewayPaymode(pm.PayMode)) {
+        return res.status(400).json({
+          error: `Cannot change payment mode to gateway "${String(pm.PayMode).trim()}".`,
+        });
       }
 
       const amt =
@@ -5914,6 +5961,15 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
     }
 
     if (isLedger) {
+      const hasCreditOrMember = validatedSplits.some((s) => {
+        const up = String(s.payMode || "").trim().toUpperCase();
+        return up === "MEMBER" || up === "CREDIT";
+      });
+      if (hasCreditOrMember) {
+        return res.status(400).json({
+          error: "Ledger collection cannot be changed to MEMBER or CREDIT.",
+        });
+      }
       const transaction = new sql.Transaction(pool);
       await transaction.begin();
       try {
@@ -5958,14 +6014,64 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
       }
     }
 
-    // Fetch old payment records to revert previous credit balances if any
+    // Fetch old payment records (including PayMode name) to block gateway changes and revert balances
     const oldPaymentsRes = await pool
       .request()
       .input("Sid", sql.UniqueIdentifier, realSettlementId).query(`
-        SELECT ptd.PayModeId, ptd.Amount 
+        SELECT ptd.PayModeId, ptd.Amount, pm.PayMode
         FROM [dbo].[PaymentTransactionDetails] ptd
+        LEFT JOIN [dbo].[Paymode] pm ON ptd.PayModeId = pm.Position
         WHERE ptd.ReferenceId = @Sid AND ptd.ReferenceType = 'BILL'
       `);
+
+    const oldStsRes = await pool
+      .request()
+      .input("Sid", sql.UniqueIdentifier, realSettlementId)
+      .query(`SELECT PayMode FROM SettlementTotalSales WHERE SettlementID = @Sid`);
+
+    if (
+      oldPaymentsRes.recordset.some((p) => isGatewayPaymode(p.PayMode)) ||
+      oldStsRes.recordset.some((s) => isGatewayPaymode(s.PayMode))
+    ) {
+      return res.status(400).json({
+        error: "YeahPay / gateway payments cannot be changed.",
+      });
+    }
+
+    // Validate required member/credit selection up front
+    let plannedMemberAmount = 0;
+    let plannedCreditAmount = 0;
+    validatedSplits.forEach((p) => {
+      const up = String(p.payMode || "").trim().toUpperCase();
+      if (up === "MEMBER") plannedMemberAmount += Number(p.amount || 0);
+      else if (up === "CREDIT") plannedCreditAmount += Number(p.amount || 0);
+    });
+    if (plannedMemberAmount > 0 && !toGuidOrNull(memberId)) {
+      return res.status(400).json({
+        error: "Member selection is required for MEMBER payment.",
+      });
+    }
+    if (plannedCreditAmount > 0 && !toGuidOrNull(creditCustomerId || memberId)) {
+      return res.status(400).json({
+        error: "Customer selection is required for CREDIT payment.",
+      });
+    }
+
+    // Block if existing credit invoice already has payment allocations in Receivables
+    const allocRes = await pool
+      .request()
+      .input("Sid", sql.UniqueIdentifier, realSettlementId).query(`
+        SELECT TOP 1 cca.AllocationId
+        FROM CustomerCreditAllocations cca
+        JOIN CustomerCreditTransactions cct ON cca.InvoiceTransactionId = cct.TransactionId
+        WHERE cct.SettlementId = @Sid
+      `);
+    if (allocRes.recordset.length > 0) {
+      return res.status(400).json({
+        error:
+          "Cannot change payment mode: this credit bill already has payment allocations.",
+      });
+    }
 
     const memberPmId = activePaymodes.find(
       (x) => String(x.PayMode).trim().toUpperCase() === "MEMBER",
@@ -6143,8 +6249,23 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
         }
       });
 
-      // Member balance update (prepaid portion - subtract from CurrentBalance)
+      // Member balance update (prepaid portion - validate and subtract from CurrentBalance)
       if (newMemberAmount > 0 && memberId) {
+        const memBalRes = await transaction
+          .request()
+          .input("MemberId", sql.UniqueIdentifier, toGuidOrNull(memberId))
+          .query("SELECT CurrentBalance FROM MemberMaster WHERE MemberId = @MemberId");
+        const curMemBal = Number(memBalRes.recordset[0]?.CurrentBalance || 0);
+        if (memBalRes.recordset.length === 0) {
+          throw new Error("Selected member not found.");
+        }
+        if (curMemBal + 0.009 < newMemberAmount) {
+          const err = new Error(
+            `Insufficient member balance ($${curMemBal.toFixed(2)} available, $${newMemberAmount.toFixed(2)} required).`,
+          );
+          err.statusCode = 400;
+          throw err;
+        }
         await transaction
           .request()
           .input("MemberId", sql.UniqueIdentifier, toGuidOrNull(memberId))
@@ -6262,6 +6383,9 @@ router.post("/settlement/:id/change-payment", async (req, res) => {
       res.json({ success: true, message: "Payment mode updated successfully" });
     } catch (txErr) {
       await transaction.rollback();
+      if (txErr?.statusCode === 400) {
+        return res.status(400).json({ error: txErr.message });
+      }
       throw txErr;
     }
   } catch (err) {
@@ -6384,6 +6508,9 @@ router.post("/settlement/:id/void-item", async (req, res) => {
       res.json({ success: true, message: "Items voided successfully" });
     } catch (txErr) {
       await transaction.rollback();
+      if (txErr?.statusCode === 400) {
+        return res.status(400).json({ error: txErr.message });
+      }
       throw txErr;
     }
   } catch (err) {
@@ -6475,6 +6602,9 @@ router.post("/settlement/:id/cancel", async (req, res) => {
       res.json({ success: true, message: "Order cancelled successfully" });
     } catch (txErr) {
       await transaction.rollback();
+      if (txErr?.statusCode === 400) {
+        return res.status(400).json({ error: txErr.message });
+      }
       throw txErr;
     }
   } catch (err) {
